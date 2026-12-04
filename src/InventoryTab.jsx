@@ -21,6 +21,7 @@ import {
 import InventoryImportModal from './components/InventoryImportModal'
 import InventorySmartMatches from './components/InventorySmartMatches'
 import { takePendingSub } from './lib/deepLink'
+import { getAckInboxCount } from './lib/prAcks'
 import InventoryProcurement from './components/InventoryProcurement'
 import InventoryReceiving from './components/InventoryReceiving'
 import InventoryPhotoEtching from './components/InventoryPhotoEtching'
@@ -121,6 +122,13 @@ export default function InventoryTab({ onOpenOrder, canReset = false }) {
   // "I'm not seeing stock allocated that I assigned" — the five stones were
   // allocated in the data, the list was stale).
   useEffect(() => { load() }, [load, view])
+  // Vendor acknowledgements waiting on Procurement (new in the inbox + to check).
+  const [ackCount, setAckCount] = useState(0)
+  useEffect(() => {
+    let alive = true
+    getAckInboxCount().then(n => { if (alive) setAckCount(n) })
+    return () => { alive = false }
+  }, [view])
 
   const loadOld = useCallback(async () => {
     const r = await getArchivedInventoryStock()
@@ -233,7 +241,7 @@ export default function InventoryTab({ onOpenOrder, canReset = false }) {
             <button type="button" className={`inv-seg-btn${view === 'matches' ? ' on' : ''}`} onClick={() => setView('matches')}>Smart Matches</button>
             <button type="button" className={`inv-seg-btn${view === 'needs' ? ' on' : ''}`} onClick={() => setView('needs')}>Needs Ordering</button>
             <button type="button" className={`inv-seg-btn${view === 'position' ? ' on' : ''}`} onClick={() => setView('position')}>Stone Position</button>
-            <button type="button" className={`inv-seg-btn${view === 'procurement' ? ' on' : ''}`} onClick={() => setView('procurement')}>Procurement</button>
+            <button type="button" className={`inv-seg-btn${view === 'procurement' ? ' on' : ''}`} onClick={() => setView('procurement')} title={ackCount > 0 ? `${ackCount} vendor acknowledgement${ackCount === 1 ? '' : 's'} to check` : undefined}>Procurement{ackCount > 0 ? <span style={{ marginLeft: 6, background: '#B3261E', color: '#fff', borderRadius: 999, fontSize: 10.5, fontWeight: 800, padding: '1px 7px' }}>{ackCount}</span> : null}</button>
             <button type="button" className={`inv-seg-btn${view === 'receiving' ? ' on' : ''}`} onClick={() => setView('receiving')}>Receiving</button>
             <button type="button" className={`inv-seg-btn${view === 'suppliers' ? ' on' : ''}`} onClick={() => setView('suppliers')}>Suppliers</button>
             <button type="button" className={`inv-seg-btn${view === 'photos' ? ' on' : ''}`} onClick={() => setView('photos')}>Photos &amp; Etching</button>

@@ -18,6 +18,8 @@ import {
   listMapPins, addMapPin, deleteMapPin, listInstallHistoryAtCemetery,
   getCurrentStaffName, properName,
 } from './lib/stonebooksData'
+import { listCemeteryRules, listCemeteryDocuments, countCemeteryRules, checkOrderAgainstRules, orderSectionText } from './lib/cemeteryRules'
+import { CemeteryRulesCard, CemeteryDocumentsCard } from './components/CemeteryRules'
 
 const famOfOrder = (o) => properName(o?.primary_lastname
   || [o?.customer?.first_name, o?.customer?.last_name].filter(Boolean).join(' ')
@@ -52,6 +54,7 @@ function cemeteryMapsUrl(c) {
 export default function CemeteriesTab({ onOpenOrder }) {
   const [list, setList] = useState(null)
   const [mapCounts, setMapCounts] = useState(new Map())
+  const [ruleCounts, setRuleCounts] = useState(new Map())   // cemetery id → { rules, docs }
   const [selId, setSelId] = useState(null)
   const [q, setQ] = useState('')
   const [merge, setMerge] = useState(null)   // { keepId, awayId } | null
@@ -73,9 +76,10 @@ export default function CemeteriesTab({ onOpenOrder }) {
   }
 
   const reload = async () => {
-    const [rows, counts] = await Promise.all([listCemeteriesWithPermit(), countCemeteryMaps()])
+    const [rows, counts, rc] = await Promise.all([listCemeteriesWithPermit(), countCemeteryMaps(), countCemeteryRules().catch(() => new Map())])
     setList(rows || [])
     setMapCounts(counts)
+    setRuleCounts(rc)
   }
   useEffect(() => { reload() }, [])
 
@@ -123,7 +127,7 @@ export default function CemeteriesTab({ onOpenOrder }) {
       <div className="cmt-head">
         <div>
           <h1 className="cmt-title">Cemeteries</h1>
-          <div className="cmt-sub">{list ? `${list.length} on the books` : 'Loading…'}</div>
+          <div className="cmt-sub">{list ? `${list.length} on the books · ${[...ruleCounts.values()].filter(v => v.rules > 0).length} with rules loaded` : 'Loading…'}</div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {dupGroups.length > 0 && !dupOpen && (
@@ -174,6 +178,7 @@ export default function CemeteriesTab({ onOpenOrder }) {
                 <span className="cmt-row-sub">
                   {[c.city, c.state].filter(Boolean).join(', ') || '—'}
                   {mapCounts.get(c.id) ? ` · ${mapCounts.get(c.id)} map${mapCounts.get(c.id) === 1 ? '' : 's'}` : ''}
+                  {ruleCounts.get(c.id)?.rules ? ` · ${ruleCounts.get(c.id).rules} rule${ruleCounts.get(c.id).rules === 1 ? '' : 's'}` : ''}
                   {(c.pin_lat != null) ? ' · pin' : ''}
                 </span>
               </button>
@@ -183,7 +188,7 @@ export default function CemeteriesTab({ onOpenOrder }) {
         </aside>
         <main className="cmt-main">
           {!sel
-            ? <div className="cmt-empty" style={{ padding: 60, textAlign: 'center' }}>Pick a cemetery on the left — info, Drive link, location pin, and its map pages live here.</div>
+            ? <div className="cmt-empty" style={{ padding: 60, textAlign: 'center' }}>Pick a cemetery on the left — what is allowed in each section, the orders there, its documents and its map pages.</div>
             : <CemeteryDetail key={sel.id} cem={sel} list={list || []} say={say} onSaved={reload}
                 onOpenOrder={onOpenOrder}
                 onStartMerge={() => setMerge({ keepId: '', awayId: sel.id })} />}
@@ -385,6 +390,19 @@ function CemeteryDetail({ cem, list = [], say, onSaved, onOpenOrder, onStartMerg
   const [pinText, setPinText] = useState(() =>
     cem.pin_lat != null && cem.pin_lng != null ? `${cem.pin_lat}, ${cem.pin_lng}` : '')
   const [busy, setBusy] = useState(false)
+  // CEM-RULES (Paul 2026-12-04): "the cemetery info can be hidden but I want a
+  // button to edit info, same thing with location and links."
+  const [showInfo, setShowInfo] = useState(false)
+  const [showLoc, setShowLoc] = useState(false)
+  const [rules, setRules] = useState(null)
+  const [docs, setDocs] = useState(null)
+  const [mapList, setMapList] = useState([])
+  const loadRules = async () => {
+    const [r, d, m] = await Promise.all([listCemeteryRules(cem.id), listCemeteryDocuments(cem.id), listCemeteryMaps(cem.id)])
+    setRules(r); setDocs(d); setMapList(m || [])
+  }
+  useEffect(() => { loadRules() }, [cem.id])   // eslint-disable-line react-hooks/exhaustive-deps
+  const rulesChanged = () => { loadRules(); onSaved() }
 
   const saveInfo = async () => {
     setBusy(true)
@@ -441,16 +459,28 @@ function CemeteryDetail({ cem, list = [], say, onSaved, onOpenOrder, onStartMerg
 
   return (
     <div className="cmt-detail">
-      <section className="cmt-card">
-        <div className="cmt-card-head">
-          <h2 className="cmt-h2">{cem.name}</h2>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="cmt-btn cmt-btn-danger-quiet" onClick={onStartMerge}
-              title="This cemetery is a duplicate — fold it into the real one">
-              Merge…
-            </button>
-            <button type="button" className="cmt-btn cmt-btn-gold" onClick={saveInfo} disabled={busy}>Save</button>
+      <section className="cmt-card cmt-strip">
+        <div className="cmt-strip-main">
+          <h2 className="cmt-h2" style={{ fontSize: 20 }}>{cem.name}</h2>
+          <div className="cmt-strip-sub">
+            {[[cem.city, cem.state].filter(Boolean).join(', '), cem.contact_phone, cem.contact_email].filter(Boolean).join(' · ') || 'No address or phone on file'}
           </div>
+        </div>
+        <div className="cmt-strip-btns">
+          {mapsUrl && <a className="cmt-btn" href={mapsUrl} target="_blank" rel="noreferrer">Directions</a>}
+          <button type="button" className={`cmt-btn${showInfo ? ' cmt-btn-on' : ''}`} onClick={() => setShowInfo(v => !v)}>{showInfo ? 'Hide info' : 'Edit info'}</button>
+          <button type="button" className={`cmt-btn${showLoc ? ' cmt-btn-on' : ''}`} onClick={() => setShowLoc(v => !v)}>{showLoc ? 'Hide location and links' : 'Location and links'}</button>
+          <button type="button" className="cmt-btn cmt-btn-danger-quiet" onClick={onStartMerge}
+            title="This cemetery is a duplicate — fold it into the real one">
+            Merge…
+          </button>
+        </div>
+      </section>
+
+      {showInfo && <section className="cmt-card">
+        <div className="cmt-card-head">
+          <h2 className="cmt-h2">Cemetery info</h2>
+          <button type="button" className="cmt-btn cmt-btn-gold" onClick={saveInfo} disabled={busy}>Save</button>
         </div>
         <div className="cmt-info-grid">
           {INFO_FIELDS.map(([k, label]) => (
@@ -464,9 +494,9 @@ function CemeteryDetail({ cem, list = [], say, onSaved, onOpenOrder, onStartMerg
           <span>Notes</span>
           <textarea className="cmt-input" rows={2} value={draft.notes} onChange={e => setDraft(d => ({ ...d, notes: e.target.value }))} />
         </label>
-      </section>
+      </section>}
 
-      <section className="cmt-card">
+      {showLoc && <section className="cmt-card">
         <h2 className="cmt-h2">Location &amp; links</h2>
         <label className="cmt-field">
           <span>Google Drive link</span>
@@ -496,9 +526,13 @@ function CemeteryDetail({ cem, list = [], say, onSaved, onOpenOrder, onStartMerg
               : 'No pin and no geocode — directions use the street address text.')}
           {mapsUrl && <> · <a href={mapsUrl} target="_blank" rel="noreferrer">Open in Google Maps</a></>}
         </div>
-      </section>
+      </section>}
 
-      <CemeteryWork cem={cem} openOrders={openOrders} onOpenOrder={onOpenOrder} />
+      <CemeteryRulesCard cem={cem} rules={rules} docs={docs} maps={mapList} say={say} onChanged={rulesChanged} />
+
+      <CemeteryWork cem={cem} openOrders={openOrders} onOpenOrder={onOpenOrder} rules={rules} />
+
+      <CemeteryDocumentsCard cem={cem} docs={docs} rules={rules} say={say} onChanged={rulesChanged} />
 
       <MapPages cem={cem} say={say} onChanged={onSaved} openOrders={openOrders} onOpenOrder={onOpenOrder} />
     </div>
@@ -507,7 +541,7 @@ function CemeteryDetail({ cem, list = [], say, onSaved, onOpenOrder, onStartMerg
 
 // What's happening AT this cemetery — open orders/leads, the permit templates
 // bound to it, and the install HISTORY (completed work — "we've been here").
-function CemeteryWork({ cem, openOrders, onOpenOrder }) {
+function CemeteryWork({ cem, openOrders, onOpenOrder, rules }) {
   const [templates, setTemplates] = useState(null)
   const [history, setHistory] = useState(null)
   const [showAll, setShowAll] = useState(false)
@@ -523,12 +557,13 @@ function CemeteryWork({ cem, openOrders, onOpenOrder }) {
   }, [cem.id])
 
   const orders = openOrders
+  const hasRules = (rules || []).some(r => r.scope !== 'general')
   const rows = orders ? (showAll ? orders : orders.slice(0, 10)) : null
   const histRows = history ? (showAllHist ? history : history.slice(0, 10)) : null
   const yearOf = (o) => String(o.target_completion_date || o.signed_at || '').slice(0, 4) || null
   return (
     <section className="cmt-card">
-      <h2 className="cmt-h2">Work here</h2>
+      <h2 className="cmt-h2">Orders here</h2>
       {templates !== null && (
         <div className="cmt-pinline" style={{ marginTop: 6 }}>
           {templates.length === 0
@@ -537,18 +572,25 @@ function CemeteryWork({ cem, openOrders, onOpenOrder }) {
         </div>
       )}
       <div className="cmt-hint" style={{ margin: '10px 0 6px' }}>
-        {orders === null ? 'Loading open orders…' : `${orders.length} open order${orders.length === 1 ? '' : 's'} and lead${orders.length === 1 ? '' : 's'} at this cemetery.`}
+        {orders === null ? 'Loading open orders…' : `${orders.length} open order${orders.length === 1 ? '' : 's'} and lead${orders.length === 1 ? '' : 's'} at this cemetery${hasRules ? ', each checked against its section\'s rule' : ''}.`}
       </div>
       {rows && rows.length > 0 && (
-        <div className="cmt-workrows">
-          {rows.map(o => (
-            <button key={o.id} type="button" className="cmt-workrow" onClick={() => onOpenOrder?.(o.id)}
-              title="Open the order">
-              <span className="cmt-workrow-fam">{famOfOrder(o)}</span>
-              <span className="cmt-workrow-num">{o.order_number || 'DRAFT'}</span>
-              <span className="cmt-workrow-status">{String(o.status || '').replace(/_/g, ' ')}</span>
-            </button>
-          ))}
+        <div className="cmt-workscroll">
+          <div className="cmt-workrows cmt-workrows-o">
+            {rows.map(o => {
+              const chk = hasRules ? checkOrderAgainstRules(rules, o) : null
+              return (
+                <button key={o.id} type="button" className="cmt-workrow cmt-workrow-o" onClick={() => onOpenOrder?.(o.id)}
+                  title="Open the order">
+                  <span className="cmt-workrow-fam">{famOfOrder(o)}</span>
+                  <span className="cmt-workrow-num">{o.order_number || 'DRAFT'}</span>
+                  <span className="cmt-workrow-sec">{orderSectionText(o) || 'no section on the order'}</span>
+                  {chk ? <span className={`cmr-check cmr-check-${chk.tone}`}>{chk.text}</span> : <span />}
+                  <span className="cmt-workrow-status">{String(o.status || '').replace(/_/g, ' ')}</span>
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
       {orders && orders.length > 10 && (
@@ -824,6 +866,19 @@ const CSS = `
   .cmt-workrow-fam { font-size: 13.5px; font-weight: 600; color: #1e2d3d; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cmt-workrow-num { font-size: 12px; color: #234c8a; font-family: ui-monospace, monospace; }
   .cmt-workrow-status { font-size: 12px; color: #8a8a85; }
+  .cmt-workscroll { overflow-x: auto; }
+  .cmt-workrows-o { min-width: 640px; }
+  .cmt-workrow-o { display: grid; grid-template-columns: minmax(120px, 1.2fr) 92px minmax(110px, 1fr) minmax(150px, 1.5fr) 100px; align-items: center; }
+  .cmt-workrow-o .cmt-workrow-status { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cmt-workrow-o > * { min-width: 0; }
+  .cmt-workrow-sec { font-size: 12.5px; color: #55503f; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cmt-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 18px; }
+  .cmt-strip-main { flex: 1 1 240px; min-width: 0; }
+  .cmt-strip-main .cmt-h2 { overflow-wrap: anywhere; }
+  .cmt-strip-sub { font-size: 12.5px; color: #6b6558; margin-top: 3px; overflow-wrap: anywhere; }
+  .cmt-strip-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  .cmt-btn-on { background: #1e2d3d; border-color: #1e2d3d; color: #fff; }
+  .cmt-btn-on:hover:not(:disabled) { color: #fff; border-color: #1e2d3d; }
   .cmt-pinline { font-size: 12.5px; color: #6b6256; margin-top: 8px; }
   .cmt-pinline a { color: #9A7209; font-weight: 700; }
   .cmt-hint { font-size: 12px; color: #8a8a85; margin-bottom: 12px; }

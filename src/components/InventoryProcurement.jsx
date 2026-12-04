@@ -13,6 +13,7 @@ import StonePREditor from './StonePREditor'
 import StonePRWorkspace from './StonePRWorkspace'
 import PRAckModal from './PRAckModal'
 import PREmailModal from './PREmailModal'
+import PRAckInbox from './PRAckInbox'
 
 const fmtDate = (d) => {
   if (!d) return '—'
@@ -45,6 +46,9 @@ export default function InventoryProcurement({ autoNew = false, onConsumeAutoNew
   const [editId, setEditId] = useState(null)
   // PR-ACK (Paul 2026-09-17): the vendor acknowledgement compare/confirm modal.
   const [ackPr, setAckPr] = useState(null)
+  // PR-ACK-INBOX (2026-12-04): lines of each open PR confirmed from the vendor's
+  // ack emails ({ prId: { total, confirmed } }), reported by the inbox panel.
+  const [ackCov, setAckCov] = useState({})
   // PR-EMAIL (Paul 2026-11-17): the vendor email preview. Opens by itself
   // right after Submit, and from the Email link on any live PR.
   const [emailPr, setEmailPr] = useState(null)
@@ -144,6 +148,8 @@ export default function InventoryProcurement({ autoNew = false, onConsumeAutoNew
 
       {banner && <div className={`ipr-banner ipr-banner-${banner.kind}`}>{banner.text}<button type="button" className="ipr-banner-x" onClick={() => setBanner(null)}>×</button></div>}
 
+      {kind === 'stone' && !loadErr && <PRAckInbox onChanged={load} onCoverage={setAckCov} />}
+
       {loading ? (
         <div className="sb-empty">Loading purchase requests…</div>
       ) : loadErr ? (
@@ -179,7 +185,7 @@ export default function InventoryProcurement({ autoNew = false, onConsumeAutoNew
                       )}
                       {!pr.recorded && (st === 'submitted' || st === 'ordered') && !pr.ack_confirmed_at && (
                         <button type="button" className={`ipr-pill ipr-pill-noack${ackLate ? ' ipr-pill-noack-late' : ''}`}
-                          title={`${ackLate ? `No acknowledgement after ${waitDays} days: call or email the vendor. ` : ''}Upload the vendor's order acknowledgement and confirm the data`} onClick={() => setAckPr(pr)}>NO ACK{ackLate ? ` · ${waitDays} DAYS` : ''}</button>
+                          title={`${ackLate ? `No acknowledgement after ${waitDays} days: call or email the vendor. ` : ''}Upload the vendor's order acknowledgement and confirm the data`} onClick={() => setAckPr(pr)}>{ackCov[pr.id]?.confirmed ? `ACK ${ackCov[pr.id].confirmed} OF ${ackCov[pr.id].total}` : 'NO ACK'}{ackLate ? ` · ${waitDays} DAYS` : ''}</button>
                       )}
                       {!pr.recorded && pr.ack_confirmed_at && (
                         <button type="button" className="ipr-pill ipr-pill-ack" title={`Acknowledgement confirmed by ${pr.ack_confirmed_by || 'staff'}`} onClick={() => setAckPr(pr)}>ACK ✓</button>

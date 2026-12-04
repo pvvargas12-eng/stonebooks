@@ -17,6 +17,7 @@ import {
   setOrderPieceInStock, getCurrentStaffName, fmtYardTag,
 } from '../lib/stonebooksData'
 import { resolveStoneNeeds, matchNeedsToStock } from '../lib/inventoryMatch'
+import { recordStockUse } from '../lib/stockUse'
 import { yardStoneSpecLine, yardStoneWhere } from '../lib/yardStone'
 import { buildSmartWalkHtml } from '../lib/smartWalkSheet'
 import { openPrintSheet } from '../lib/weekPrintSheet'
@@ -83,6 +84,11 @@ export default function InventorySmartMatches() {
     const res = await allocateInventoryItem(best.stock, { orderId: need.orderId, family: need.family })
     setBusyKey(null)
     if (!res.ok) { setBanner({ kind: 'err', text: `Could not allocate: ${res.error}` }); return }
+    // A yard stone used instead of ordered: counted under Saved by using stock.
+    if (res.mode === 'flip' && need.orderId) {
+      const by = await getCurrentStaffName().catch(() => null)
+      recordStockUse({ stock: best.stock, orderId: need.orderId, family: need.family, by, source: 'Smart Matches' }).catch(() => {})
+    }
     setWalk(w => { const n = new Set(w); n.delete(need.key); writeWalk(n); return n })
     setBanner({ kind: 'ok', text: `Allocated ${tag ? `#${tag}` : need.spec} to ${need.family}.` })
     load()

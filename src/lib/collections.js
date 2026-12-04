@@ -25,7 +25,7 @@
 import { supabase } from './supabase'
 import {
   getInstallList, getCurrentStaffName, logOrderActivity, fetchAllPaged,
-  addShopTask, updateShopTask, listShopTasksForOrder, todayISO, fmtUSD, fmtDate,
+  addShopTask, updateShopTask, listShopTasksForOrder, todayISO, fmtUSD, fmtDate, deriveFdnStatus,
 } from './stonebooksData'
 import { listFloorLines, lineLabel } from './floorLines'
 import { phaseIndex } from './jobComponents'
@@ -42,6 +42,15 @@ export const STAGES = [
 ]
 export const stageDef = (code) => STAGES.find(s => s.code === code) || null
 
+// FOUNDATION label (Paul 2026-12-04: "a label that says foundation in below
+// either delivery queue or blasting queue"). The job's own Foundation status
+// (deriveFdnStatus, the same read as the Sales dropdown); N/A shows nothing.
+export const FDN_QUEUE_LABEL = {
+  in: 'Foundation in', poured: 'Foundation poured', dug: 'Foundation dug',
+  drop_off: 'Drop off', need_map: 'Foundation: need map', not_in: 'Foundation not in',
+}
+export const fdnQueueTone = (code) => (code === 'in' ? 'in' : code === 'poured' || code === 'dug' || code === 'drop_off' ? 'mid' : 'out')
+
 const INSTALL_KEYS = ['installed', 'door_installed', 'work_completed']
 const installMs = (ms) => (ms || []).find(m => INSTALL_KEYS.includes(m.milestone_key)) || null
 
@@ -54,8 +63,14 @@ export async function getCollectionQueues() {
   const out = new Map()
   const touch = (orderId) => {
     if (!orderId) return null
-    if (!out.has(orderId)) out.set(orderId, { stages: new Set(), stage: null, line: null, phase: null, detail: null, bronze: false, scheduledDate: null, installedDate: null, jobId: null })
+    if (!out.has(orderId)) out.set(orderId, { stages: new Set(), stage: null, line: null, phase: null, detail: null, bronze: false, scheduledDate: null, installedDate: null, jobId: null, fdn: null })
     return out.get(orderId)
+  }
+  // The first job of the order that has a foundation line names the status.
+  const noteFdn = (e, j) => {
+    if (!e || !j || e.fdn) return
+    const s = deriveFdnStatus(j)
+    if (s && s !== 'na') e.fdn = s
   }
 
   const [setList, lines, bronzeMs, installedMs] = await Promise.all([
@@ -76,6 +91,8 @@ export async function getCollectionQueues() {
     ...(setList || []).map(r => r.job_id),
     ...(bronzeMs || []).map(r => r.job_id),
     ...(installedMs || []).map(r => r.job_id),
+    // Line stones too, so a blasting-queue row can say where its foundation is.
+    ...(lines || []).flatMap(l => (l.status === 'complete' ? [] : (l.items || []).map(it => it.job_id || it.component?.job_id))),
   ].filter(Boolean))]
   const jobs = new Map()
   for (let i = 0; i < jobIds.length; i += 150) {
@@ -109,6 +126,7 @@ export async function getCollectionQueues() {
     if (!j || !j.order_id || installed(j)) continue
     const e = touch(j.order_id)
     e.stages.add('delivery'); e.jobId = j.id
+    noteFdn(e, j)
     e.detail = e.detail || 'install list'
     const ms = installMs(j.milestones)
     if (ms?.status === 'in_progress' && ms.due_date) e.scheduledDate = ms.due_date
@@ -120,6 +138,7 @@ export async function getCollectionQueues() {
     if (!j || !j.order_id || installed(j)) continue
     const e = touch(j.order_id)
     e.stages.add('delivery'); e.bronze = true; if (!e.jobId) e.jobId = j.id
+    noteFdn(e, j)
     e.detail = e.detail || 'bronze arrived'
   }
 
@@ -135,6 +154,7 @@ export async function getCollectionQueues() {
       const e = touch(oid)
       e.line = e.line || lineLabel(l)
       e.phase = e.phase || comp.current_phase
+      noteFdn(e, jobs.get(it.job_id || comp.job_id))
       if (idx >= blastedIdx) { e.stages.add('delivery'); e.detail = e.detail || 'blasted' }
       else e.stages.add('blast')
     }

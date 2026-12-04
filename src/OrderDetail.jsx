@@ -52,6 +52,7 @@ import {
   paymentStatusTone, designStatusTone, stoneStatusTone, fdnStatusTone, contractSignedTone,
   permitStatusTone,
 } from './lib/stonebooksData'
+import { takesDeposit } from './lib/paymentTerms'
 import CardQuickEdit, { CqeText, CqeArea, CqeSelect, CqeDate, CqeRow, CqeNote } from './components/CardQuickEdit'
 import { orderHasBase, buildBaseSpec, buildDieSpec, composeGraveLocation, SHAPES } from './lib/monumentCatalog'
 import { DEPARTMENTS } from './lib/employees'
@@ -2035,27 +2036,31 @@ export default function OrderDetail({ orderId, onBack, backLabel = 'Orders', onE
     // + one click to send; meaningful emails never auto-send.
     const t = rowGrandTotal(order)
     const pd = rowTotalPaid(order)
-    const depositDue = Math.max(0, Math.round((t / 2 - pd) * 100) / 100)
+    // Inscription / acid wash / repair are paid in full — no 50% line for them.
+    const deposit = takesDeposit(order.service_types)
+    const depositDue = Math.max(0, Math.round(((deposit ? t / 2 : t) - pd) * 100) / 100)
     if (t > 0 && depositDue > 0) {
       const first = (order.customer?.first_name || '').trim()
       const lines = [
         `Hi${first ? ` ${first}` : ''},`,
         '',
-        'Thank you for signing your monument contract with Shevchenko Monuments.',
+        deposit ? 'Thank you for signing your monument contract with Shevchenko Monuments.' : 'Thank you for signing your contract with Shevchenko Monuments.',
         '',
         `Contract total: ${fmtUSD(t)}`,
         ...(pd > 0 ? [`Received to date: ${fmtUSD(pd)}`] : []),
-        `Deposit due (50%): ${fmtUSD(depositDue)}`,
+        deposit ? `Deposit due (50%): ${fmtUSD(depositDue)}` : `Balance due (payment in full): ${fmtUSD(depositDue)}`,
         '',
         `You can pay by Zelle to shevcoteam@gmail.com — please put order ${order.order_number || ''} in the memo — or by cash, check, or card at the office.`,
         '',
-        'Work on your monument is scheduled once the deposit is received. If you have any questions, just reply to this email or give us a call.',
+        deposit
+          ? 'Work on your monument is scheduled once the deposit is received. If you have any questions, just reply to this email or give us a call.'
+          : 'Payment in full is due before work begins; we schedule the work once it is received. If you have any questions, just reply to this email or give us a call.',
         '',
         'Shevchenko Monuments',
       ]
       setEmailModal({
         to: order.customer?.email || '',
-        subject: `Deposit invoice — order ${order.order_number || ''} — Shevchenko Monuments`,
+        subject: `${deposit ? 'Deposit invoice' : 'Invoice'} — order ${order.order_number || ''} — Shevchenko Monuments`,
         body: lines.join('\n'),
         busy: false, error: null, sent: false,
       })

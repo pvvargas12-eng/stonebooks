@@ -20,6 +20,10 @@ export async function addStockMatch(m = {}) {
     saved_amount: (m.savedAmount != null && Number.isFinite(Number(m.savedAmount))) ? Number(m.savedAmount) : null,
     saved_basis: m.savedBasis || null, matched_by: m.by || null,
   }
+  // Optional (lib/stockUse.js): a past date for a use recorded after the fact,
+  // and a row stored already removed (= "was bought for the order").
+  if (m.matchedAt) row.matched_at = m.matchedAt
+  if (m.removedAt) { row.removed_at = m.removedAt; row.removed_by = m.removedBy || null }
   const { data, error } = await supabase.from('stock_match_log').insert(row).select(COLS).single()
   if (error) return { ok: false, error: error.message }
   return { ok: true, row: data }

@@ -310,6 +310,9 @@ export default function Stonebooks() {
   // Families who wrote back after their closeout email (unread) — the red
   // badge on the Email nav item (Paul 2026-10-27: "notifications with responses").
   const [closeoutReplyCount, setCloseoutReplyCount] = useState(0)
+  // Vendor acknowledgements waiting (new PDFs in the inbox + read, not confirmed)
+  // — the badge on the Inventory nav item (Paul 2026-12-04).
+  const [ackCount, setAckCount] = useState(0)
   const [theme, setTheme] = useState(loadTheme())
   // /?tab=payments style deep links — the phone app's MORE screen opens
   // desktop sections this way. Unknown keys fall back to today.
@@ -533,6 +536,18 @@ export default function Stonebooks() {
     let cancelled = false
     const load = () => getCloseoutReplyCount()
       .then(n => { if (!cancelled) setCloseoutReplyCount(n) })
+      .catch(() => {})
+    load()
+    const id = setInterval(load, 60000)
+    return () => { cancelled = true; clearInterval(id) }
+  }, [user?.id, portal, tab])
+
+  // Staff-only: vendor acknowledgements badge — same cadence.
+  useEffect(() => {
+    if (!user?.id || portal !== null) return
+    let cancelled = false
+    const load = () => import('./lib/prAcks').then(m => m.getAckInboxCount())
+      .then(n => { if (!cancelled) setAckCount(n) })
       .catch(() => {})
     load()
     const id = setInterval(load, 60000)
@@ -804,6 +819,9 @@ export default function Stonebooks() {
                 )}
                 {item.key === 'inquiries' && inquiryCount > 0 && (
                   <span className="sb-nav-badge sb-nav-badge-inq" title={`${inquiryCount} website inquir${inquiryCount === 1 ? 'y' : 'ies'} not answered yet`}>{inquiryCount}</span>
+                )}
+                {item.key === 'inventory' && ackCount > 0 && (
+                  <span className="sb-nav-badge" title={`${ackCount} vendor acknowledgement${ackCount === 1 ? '' : 's'} to check (Inventory, Procurement)`}>{ackCount}</span>
                 )}
                 {item.key === 'email' && closeoutReplyCount > 0 && (
                   <span className="sb-nav-badge sb-nav-badge-hot" title={`${closeoutReplyCount} famil${closeoutReplyCount === 1 ? 'y' : 'ies'} replied to a closeout email`}>{closeoutReplyCount}</span>

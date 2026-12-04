@@ -39,6 +39,7 @@ import DieOverrideField from './components/DieOverrideField'
 // Single boundary call between the sales wizard and the operational layer.
 // SalesMode does not depend on the result; failure surfaces as a non-fatal
 // notice on the locked view and does not undo the signing.
+import { takesDeposit } from './lib/paymentTerms'
 import { createJobFromOrder, setJobCostEstimate, ESTIMATE_CATEGORIES, applyDepositMilestones, needsSignedContract, maskPhoneInput, phoneDigits, setOrderQuoteStatus, appendQuoteEvent, getCurrentStaffName, createSigningLink, getSignatureRequestsForOrder, voidSignatureRequest, getSignedContractUrl, logOrderActivity, ensureDerivedMilestones, ensureLeadCadence, sendShopEmail, properName, getJobByOrderId, addToFoundationList, orderNeedsDigList, ensureRubTask, setOrderDesignStatus, listOrderAttachments, deleteOrderAttachment, syncJobToOrderType, missingCheckRef, todayISO, hardDeleteOrder, syncJobsForOrderStatus, findCemeteryByName, normalizeCemeteryName, getActiveStaffUser, STAFF_NAMES } from './lib/stonebooksData'
 import { designTags, rankDiversify } from './lib/monumentSearch'
 import { generateCarveText } from './lib/carveText'
@@ -10024,7 +10025,21 @@ export function PricingStep({ order, update }) {
           </div>
         </div>
 
-        {/* Deposit & balance — 50% required at signing per company policy */}
+        {/* Deposit & balance — 50% at signing for a new stone / bronze; every
+            other job (inscription, acid wash, repair) is paid in full. */}
+        {!takesDeposit(order.serviceTypes) ? (
+        <div className="sm-deposit-card">
+          <div className="sm-deposit-card-row sm-deposit-card-due">
+            <div className="sm-deposit-card-lab">
+              <strong>Due today</strong>
+              <span className="sm-deposit-card-sub">Payment in full before work begins</span>
+            </div>
+            <div className="sm-deposit-card-amt">
+              ${view.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </div>
+          </div>
+        </div>
+        ) : (
         <div className="sm-deposit-card">
           <div className="sm-deposit-card-row sm-deposit-card-due">
             <div className="sm-deposit-card-lab">
@@ -10045,6 +10060,7 @@ export function PricingStep({ order, update }) {
             </div>
           </div>
         </div>
+        )}
       </Section>
 
       {/* Notes */}
@@ -11781,9 +11797,10 @@ function PaymentTrackingSection({ order, update, onDepositLogged }) {
   const addPayment = () => {
     // Phase 4 — base the default on activePayments (voided excluded): an order
     // whose only prior payments are voided still defaults the first real
-    // payment to 50%.
+    // payment to 50% — the whole total on paid-in-full work (inscription,
+    // acid wash, repair).
     const defaultAmount = activePayments.length === 0
-      ? Math.round(grandTotal * 0.5 * 100) / 100
+      ? Math.round(grandTotal * (takesDeposit(order.serviceTypes) ? 0.5 : 1) * 100) / 100
       : Math.max(0, Math.round((grandTotal - collected) * 100) / 100)
     const newPayment = {
       id: newPaymentId(),
@@ -11921,7 +11938,7 @@ function PaymentTrackingSection({ order, update, onDepositLogged }) {
   }
 
   return (
-    <Section title="Payments" eyebrow={`Grand total $${grandTotal.toFixed(2)} · 50% deposit at signing`}>
+    <Section title="Payments" eyebrow={`Grand total $${grandTotal.toFixed(2)} · ${takesDeposit(order.serviceTypes) ? '50% deposit at signing' : 'paid in full before work begins'}`}>
       <div className="sm-payment-summary">
         <div className="sm-payment-summary-row">
           <span>Grand total</span>

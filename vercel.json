@@ -13,6 +13,7 @@
     "api/email/send.js": { "maxDuration": 30 },
     "api/email/attachment.js": { "maxDuration": 60 },
     "api/push/send.js": { "maxDuration": 60 },
-    "api/ai/inquiry-reply.js": { "maxDuration": 60 }
+    "api/ai/inquiry-reply.js": { "maxDuration": 60 },
+    "api/ai/ack-read.js": { "maxDuration": 120 }
   }
 }

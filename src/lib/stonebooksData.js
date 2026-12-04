@@ -9,6 +9,7 @@ import { supabase } from './supabase'
 import { orderHasBase, SHAPES } from './monumentCatalog'
 
 import { isOrderRow } from './leads'
+import { takesDeposit } from './paymentTerms'
 import { pokePushSender } from './pushPoke'
 import { recordTaskAssigned } from './taskStreak'
 import { deriveMilestones, isDerivedKey } from './orderPipeline'
@@ -763,11 +764,14 @@ export async function getEmailTasks() {
     const grand = rowGrandTotal(o)
     const bal = Math.max(0, grand - paid)
     if (o.status === 'contracted' && !rowMoneyDown(o) && grand > 0) {
+      // Inscription / acid wash / repair are paid in full — the draft asks
+      // for the whole amount, not half (payInFull).
+      const payInFull = !takesDeposit(o.service_types)
       tasks.push({
-        key: `dep-${o.id}`, type: 'deposit', label: 'Deposit needed',
+        key: `dep-${o.id}`, type: 'deposit', label: payInFull ? 'Payment needed' : 'Deposit needed', payInFull,
         orderId: o.id, orderNumber: o.order_number, customerId: o.customer_id, name, email,
         reason: `No payment yet · ${fmtUSD(grand)} contract`,
-        subject: `Deposit for your order ${o.order_number || ''}`.trim(),
+        subject: `${payInFull ? 'Payment' : 'Deposit'} for your order ${o.order_number || ''}`.trim(),
         amount: grand, priority: grand + 2e9,   // deposits sort at the top
       })
     } else if (bal > 0 && ['contracted', 'in_production', 'installed'].includes(o.status)) {
@@ -5066,6 +5070,10 @@ const CEMETERY_REFS = [
   // them silently dropped the duplicate's pins and reminders with the row.
   ['cemetery_map_pins', 'cemetery_id'],
   ['install_reminders', 'cemetery_id'],
+  // CEM-RULES 2026-12-04 — both FK ON DELETE CASCADE too: a merge carries the
+  // duplicate's rules and documents onto the keeper.
+  ['cemetery_rules', 'cemetery_id'],
+  ['cemetery_documents', 'cemetery_id'],
 ]
 export async function cemeteryRefCounts(cemeteryId) {
   if (!cemeteryId) return null
@@ -5163,7 +5171,7 @@ export async function mergeCemeteries(fromId, toId) {
 export async function listOrdersAtCemetery(cemeteryId, { limit = 80 } = {}) {
   if (!cemeteryId) return []
   const { data, error } = await supabase.from('orders')
-    .select('id, order_number, primary_lastname, status, customer:customers(first_name, last_name)')
+    .select('id, order_number, primary_lastname, status, grave_location, plot_section, shape, service_types, customer:customers(first_name, last_name)')
     .eq('cemetery_id', cemeteryId)
     .or('archived.is.null,archived.eq.false')
     .not('status', 'in', '(closed,cancelled)')

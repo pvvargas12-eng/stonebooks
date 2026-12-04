@@ -19,6 +19,7 @@ import { isOrderRow } from '../lib/leads'
 import { yardStoneSpecLine, yardStoneWhere } from '../lib/yardStone'
 import { listNeedsOrderingDismissals, dismissNeedsOrdering, restoreNeedsOrdering } from '../lib/needsOrdering'
 import { resolveStoneNeeds, matchNeedsToStock } from '../lib/inventoryMatch'
+import { recordStockUse } from '../lib/stockUse'
 import { prLineFromNeed } from '../lib/prKinds'
 import StonePRBuilder from './StonePRBuilder'
 
@@ -250,6 +251,11 @@ export default function InventoryNeedsOrdering({ onOpenOrder, preload = null }) 
     setBusyKey(r.key); setBanner(null)
     const res = await allocateInventoryItem(cand.stock, { orderId: r.orderId, family: r.family })
     if (!res.ok) { setBusyKey(null); setBanner({ kind: 'err', text: `Could not allocate: ${res.error}` }); return }
+    // A yard stone used instead of ordered: counted under Saved by using stock.
+    if (res.mode === 'flip' && r.orderId) {
+      const by = await getCurrentStaffName().catch(() => null)
+      recordStockUse({ stock: cand.stock, orderId: r.orderId, family: r.family, by, source: 'Needs Ordering' }).catch(() => {})
+    }
     let warn = ''
     if (pieceOf(r)) { const p = await setOrderPieceInStock(r.orderId, pieceOf(r)); if (!p?.ok) warn = ` The stone is reserved, but the order's status did not update (${p?.error || 'failed'}).` }
     setBusyKey(null); setAllocFor(null)

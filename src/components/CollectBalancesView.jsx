@@ -25,6 +25,7 @@ import {
 import {
   STAGES, stageDef, listCollectionLog, addCollectionLog, setPromiseToPay,
   lastContactOf, lastNoteOf, activePromiseOf, promiseMissed, daysAgo, CONTACT_VERB, logLine,
+  FDN_QUEUE_LABEL, fdnQueueTone,
 } from '../lib/collections'
 import ConfirmSend from './ConfirmSend'
 import { phaseLabel } from '../lib/jobComponents'
@@ -170,7 +171,7 @@ export default function CollectBalancesView({ orders, queues, loading, onOpenOrd
         id: o.id, order: o, name: familyOf(o),
         cemetery: o.cemetery?.name ? properName(o.cemetery.name) : '',
         service: serviceTag(o),
-        stage: e.stage, stages: e.stages, line: e.line, phase: e.phase, detail: e.detail, bronze: !!e.bronze, scheduledDate: e.scheduledDate,
+        stage: e.stage, stages: e.stages, line: e.line, phase: e.phase, detail: e.detail, bronze: !!e.bronze, scheduledDate: e.scheduledDate, fdn: e.fdn || null,
         installedDate: e.installedDate || null, installedDays: e.installedDate ? daysAgo(`${e.installedDate}T12:00:00`, nowMs) : null,
         balance, total: rowGrandTotal(o), paid: rowTotalPaid(o),
         email: (o.customer?.email || '').trim(), phone: o.customer?.phone_primary || '',
@@ -388,6 +389,9 @@ export default function CollectBalancesView({ orders, queues, loading, onOpenOrd
                   {!r.installedDate && r.scheduledDate && <span className="sb-col-sched">Install {fmtDate(r.scheduledDate)}</span>}
                   {r.stages.has('delivery') && r.detail && r.detail !== 'install list' && <span className="sb-col-line">{r.detail}</span>}
                   {r.stages.has('blast') && r.line && <span className="sb-col-line">{r.line}{r.phase ? ` · ${phaseLabel(r.phase)}` : ''}</span>}
+                  {r.fdn && !r.stages.has('installed') && FDN_QUEUE_LABEL[r.fdn] && (
+                    <span className={`sb-col-fdn sb-col-fdn-${fdnQueueTone(r.fdn)}`} title="The job's Foundation status">{FDN_QUEUE_LABEL[r.fdn]}</span>
+                  )}
                 </div>
                 <div className="sb-col-money">
                   <span className="sb-col-bal">{fmtUSD(r.balance)}</span>
@@ -701,6 +705,10 @@ const COLLECT_CSS = `
   .sb-col-pill-grey { background: #f1efeb; color: #55503F; border-color: #e2dcce; }
   .sb-col-sched { font-size: 11.5px; font-weight: 700; color: #1f6b3d; white-space: nowrap; }
   .sb-col-line { font-size: 11px; color: #6b6b66; white-space: nowrap; }
+  .sb-col-fdn { flex-basis: 100%; width: fit-content; max-width: 100%; flex-grow: 0; font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; border: 1px solid transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sb-col-fdn-in { background: #e6f4ec; color: #1f6b3d; border-color: #bfe0cb; }
+  .sb-col-fdn-mid { background: #e4ecf7; color: #1d4ed8; border-color: #c2d2ec; }
+  .sb-col-fdn-out { background: #fdf1f0; color: #B3261E; border-color: #dda9a4; }
   .sb-col-money { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
   .sb-col-bal { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 16px; font-weight: 700; color: #B3261E; white-space: nowrap; }
   .sb-col-sub { font-size: 11.5px; color: #8a8a85; overflow-wrap: anywhere; }
