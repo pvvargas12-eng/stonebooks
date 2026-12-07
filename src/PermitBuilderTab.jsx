@@ -27,6 +27,7 @@ import {
   AUTOFILL_FIELDS, autofillValue, seedDocData, effectiveBox, exportPermitPdf, fmtPhoneUS,
   missingAutofill, MISSING_ORDER_WRITEBACK, getOrderContext, attachPermitPdfToOrder,
 } from './lib/permitBuilder'
+import { PERMIT_SHAPE_GROUPS } from './lib/permitShapes'
 import PermitCanvas from './components/permit/PermitCanvas'
 import PermitSignModal from './components/permit/PermitSignModal'
 import PermitLogView from './components/PermitLogView'
@@ -880,6 +881,7 @@ function DocEditor({ id, say, onBack, onOpenOrderDetail }) {
   const [busy, setBusy] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [sources, setSources] = useState(null)
+  const [shapeOpen, setShapeOpen] = useState(false)   // Add shape picker (monument line art)
   const [delOpen, setDelOpen] = useState(false)
   const [signOpen, setSignOpen] = useState(false)   // Email-to-sign composer (PB-ESIGN)
   const layFileRef = useRef(null)
@@ -1062,6 +1064,7 @@ function DocEditor({ id, say, onBack, onOpenOrderDetail }) {
     setPage(frame.page)
     setLaySel(true)
     setPickerOpen(false)
+    setShapeOpen(false)
   }
   const openPicker = async () => {
     setPickerOpen(true)
@@ -1312,6 +1315,7 @@ function DocEditor({ id, say, onBack, onOpenOrderDetail }) {
             <button type="button" className="pbt-btn" onClick={addCheck}>+ Checkmark</button>
             <button type="button" className="pbt-btn" onClick={addDim}>+ Dimension</button>
             <button type="button" className="pbt-btn" onClick={addEsign}>+ E-signature</button>
+            <button type="button" className="pbt-btn" title="Put a monument shape drawing on the permit" onClick={() => setShapeOpen(true)}>Add shape</button>
             {!layout
               ? <button type="button" className="pbt-btn" onClick={openPicker}>Insert layout</button>
               : <button type="button" className="pbt-btn pbt-btn-quiet" onClick={() => { setData(prev => ({ ...prev, layout: null })); setLaySel(false) }}>Remove layout</button>}
@@ -1429,6 +1433,34 @@ function DocEditor({ id, say, onBack, onOpenOrderDetail }) {
           <PermitMoneyRail order={order} say={say} onChanged={load} onOpenOrderDetail={onOpenOrderDetail} />
         </div>
       </div>
+
+      {shapeOpen && (
+        <div className="pbt-scrim" onClick={() => setShapeOpen(false)}>
+          <div className="pbt-modal pbt-modal-shapes" onClick={e => e.stopPropagation()}>
+            <h3 className="pbt-h2">Add a shape</h3>
+            <div className="pbt-hint" style={{ marginTop: 0 }}>
+              Pick the stone. It goes in the layout area, where you can move it, resize it or put it on the back page.
+              {layout ? ' It takes the place of the picture that is there now.' : ''}
+            </div>
+            {PERMIT_SHAPE_GROUPS.map(g => (
+              <div key={g.label}>
+                <div className="pbt-shapegroup">{g.label}</div>
+                <div className="pbt-srcgrid">
+                  {g.shapes.map(sh => (
+                    <button key={sh.id} type="button" className="pbt-srccard" onClick={() => placeLayout(sh.src)}>
+                      <img src={sh.src} alt="" />
+                      <span>{sh.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <div className="pbt-modal-actions">
+              <button type="button" className="pbt-btn pbt-btn-quiet" onClick={() => setShapeOpen(false)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {pickerOpen && (
         <div className="pbt-scrim" onClick={() => setPickerOpen(false)}>
@@ -1917,7 +1949,9 @@ const localStyles = `
   .pbt-srccard { font: inherit; cursor: pointer; background: var(--sb-surface-muted, #F7F5F0); border: 0.5px solid var(--sb-border, #DCD7CB); border-radius: 9px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
   .pbt-srccard:hover { border-color: #9A7209; }
   .pbt-srccard img { width: 100%; height: 96px; object-fit: contain; background: #fff; border-radius: 5px; }
-  .pbt-srccard span { font-size: 11.5px; color: var(--sb-text, #2C2C2A); }
+  .pbt-srccard span { font-size: 11.5px; color: var(--sb-text, #2C2C2A); min-width: 0; overflow-wrap: anywhere; }
+  .pbt-modal-shapes { max-width: 720px; }
+  .pbt-shapegroup { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--sb-text-muted, #6B6860); margin-top: 12px; overflow-wrap: anywhere; }
   .pbt-modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
 `
 

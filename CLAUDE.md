@@ -1,5 +1,14 @@
 # Stonebooks CRM — Shevchenko Monuments
 
+## Round PERMIT-SHAPES (2026-12-07): Add shape in the Permit Builder
+
+Paul (seven sketch screenshots): "these are terrible, build accurate shapes just like this black and white line art: single upright, double upright, single slant, double slant, each serp top, flat top, oval top, then a hickey, a flat marker ... in permit builder add a button that says add shape and I select the shape then it goes in ... the double slant is not 90 degree back, that is wrong." He approved the sheet of 14 first, then "build it".
+
+- **The drawings are real 3D solids, not sketches:** `scripts/permit-shapes/shapes.cjs` builds each stone in inches (lofted cross-sections; slants = plumb 2 in. nosing, sloped face, 3 in. top, back and ends 90 degrees), views it from the front-left and removes hidden lines by ray test. `make-png.cjs` renders each to `public/permit-shapes/<id>.png` with headless Edge (30 px per inch, white paper, black line). To change a shape, edit the solid and re-run; never hand-draw.
+- **`src/lib/permitShapes.js`** = `PERMIT_SHAPE_GROUPS` (Single upright / Double upright / Single slant / Double slant, each Serp / Flat / Oval top; Markers = Hickey, Flat marker).
+- **Editor (`PermitBuilderTab`):** an **Add shape** button before Insert layout opens a picker grouped by stone; a pick calls the existing `placeLayout(src)`, so the shape IS the permit's layout picture (same frame, Fit / Crop / Zoom, Put on back page, same PDF path). It replaces a layout that is already there (the picker says so). No template, page 1 box, or data shape was touched; no migration.
+- Lint 0 errors, build green, the 14 PNGs are in `dist/permit-shapes`. **Not seen by me: the button, the picker and a printed permit with a shape, all behind sign-in.** Not built: a shape AND a layout on the same permit (one picture slot today), slants on a base.
+
 ## Round CEM-ORDERS-SPECS (2026-12-07): Orders here shows the stone, Open / Closed, a section search and See layout
 
 Paul (Alpine Orders here screenshot): "must have stone specs in a column here as well just like in inventory, die and base, or if it's slant only it would say that; I don't want scoping or anything, just orders open or closed; if it's an inscription it must be noted, we may not have all the specs; if I type GC for Alpine I want to see all the ones for GC; for stones that have a layout a button that says see layout so the customer could see an example, same for bronzes."
