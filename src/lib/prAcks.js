@@ -90,7 +90,10 @@ async function callReader(url) {
     })
     let j = null
     try { j = await res.json() } catch { /* not json */ }
-    if (!res.ok || !j?.ok) return { ok: false, error: j?.detail || j?.error || `HTTP ${res.status}` }
+    if (!res.ok || !j?.ok) {
+      if (j?.error === 'ai_not_configured') return { ok: false, error: j?.detail ? 'the AI key saved in Vercel was refused (ANTHROPIC_API_KEY)' : 'the reader has no AI key yet (ANTHROPIC_API_KEY is not set in Vercel)' }
+      return { ok: false, error: j?.detail || j?.error || `HTTP ${res.status}` }
+    }
     return { ok: true, read: j.read }
   } catch (e) {
     return { ok: false, error: e?.message || 'Could not reach the reader' }
@@ -169,10 +172,27 @@ const sameSize = (a, b) => {
   return sa.every((v, i) => Math.abs(v - sb[i]) <= 0.5)
 }
 const colorWords = (c) => String(c || '').toLowerCase().replace(/grey/g, 'gray').replace(/\b(med|medium|md|dk|dark|lt|light)\b/g, ' ').replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean)
+const COLOR_FILLER = new Set(['granite', 'gray', 'stone', 'color'])
+// true = agree · false = differ · 'check' = share a word but each has one the other lacks
+// ("Mountain Rose" vs "Morning Rose") · null = cannot tell
 const sameColor = (a, b) => {
-  const A = colorWords(a), B = colorWords(b)
+  const A = colorWords(a).filter(w => !COLOR_FILLER.has(w)), B = colorWords(b).filter(w => !COLOR_FILLER.has(w))
   if (!A.length || !B.length) return null
-  return A.some(w => B.includes(w))
+  if (!A.some(w => B.includes(w))) return false
+  return A.some(w => !B.includes(w)) && B.some(w => !A.includes(w)) ? 'check' : true
+}
+// Finish words both pages state: the shape of the top and the polish count.
+const TOP_WORD = { rk: 'rock', serpentine: 'serp', str: 'flat', straight: 'flat' }
+const topOf = (s) => { const m = String(s || '').toLowerCase().match(/\b(rock|rk|serp|serpentine|oval|flat|straight|str|apex)\s*top\b/); return m ? (TOP_WORD[m[1]] || m[1]) : null }
+const polishOf = (s) => { const t = String(s || '').toLowerCase(); if (/\ball\s*pol/.test(t)) return '5'; const m = t.match(/\bp\s?([1-5])\b/) || t.match(/\bpol(?:ish|ished)?\s*([1-5])\b/); return m ? m[1] : null }
+const finishFlags = (line, ackLine) => {
+  const mine = [line.spec_text, line.specs].filter(Boolean).join(' '), theirs = [ackLine.finish, ackLine.description].filter(Boolean).join(' ')
+  const out = []
+  const t1 = topOf(mine), t2 = topOf(theirs)
+  if (t1 && t2 && t1 !== t2) out.push(`TOP: ${t2.toUpperCase()} vs ${t1.toUpperCase()}`)
+  const p1 = polishOf(mine), p2 = polishOf(theirs)
+  if (p1 && p2 && p1 !== p2) out.push(`POLISH ${p2} vs ${p1}`)
+  return out
 }
 const famOfAckLine = (l) => stoneTypeFamily(l?.item_type) || stoneTypeFamily(l?.description)
 
@@ -214,6 +234,8 @@ export function matchAck(ack, openLines, taken = new Set()) {
       else if (sz === null && (line.size || ackLine.size)) flags.push('CHECK SIZE')
       const co = sameColor(ackLine.color || ackLine.description, line.color)
       if (co === false) flags.push('COLOR DIFFERS')
+      else if (co === 'check') flags.push('CHECK COLOR NAME')
+      flags.push(...finishFlags(line, ackLine))
       const q1 = Math.max(1, Number(line.quantity) || 1), q2 = Math.max(1, Number(ackLine.qty) || 1)
       if (q1 !== q2) flags.push(`QTY ${q2} vs ${q1}`)
     }
@@ -222,6 +244,18 @@ export function matchAck(ack, openLines, taken = new Set()) {
   out.extra = ackLines
   out.clean = out.rows.length > 0 && out.rows.every(r => r.flags.length === 0) && out.extra.length === 0
   return out
+}
+
+// For the Procurement table: { prId: { total, confirmed } } over the open PRs.
+export async function getAckCoverageByPr() {
+  try {
+    const [pl, ak] = await Promise.all([listOpenPRLines(), listPrAcks({})])
+    if (!pl.ok || !ak.ok) return {}
+    const cov = ackCoverage(ak.rows || [])
+    const m = {}
+    for (const p of pl.prs) m[p.id] = { total: pl.lines.filter(l => l.bulk_order_id === p.id).length, confirmed: cov.get(p.id)?.size || 0 }
+    return m
+  } catch { return {} }
 }
 
 // Lines covered by confirmed acks, per PR: Map(prId → Set(lineId)).

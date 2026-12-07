@@ -25,7 +25,7 @@ const lineWords = (it) => [it.item_type, it.size, it.color, specOf(it)].filter(B
 const repliedWords = (a) => a?.replied_at ? `${a.replied_kind === 'changes' ? 'CHANGE REQUESTED' : 'CONFIRMATION SENT'} ${shortDay(a.replied_at).toUpperCase()}` : ''
 const ackWords = (a) => a ? ([a.item_type, a.size, a.color, a.finish].filter(Boolean).join(' · ') || a.description || '') : ''
 
-export default function PRAckInbox({ onChanged = null, onCoverage = null, preload = null }) {
+export default function PRAckInbox({ onChanged = null, onCoverage = null, preload = null, standalone = false }) {
   const [nowMs] = useState(() => Date.now())
   const [state, setState] = useState(preload ? { ...preload, loading: false } : { loading: true, prs: [], lines: [], acks: [], files: [], emails: 0 })
   const [err, setErr] = useState(null)
@@ -206,7 +206,7 @@ export default function PRAckInbox({ onChanged = null, onCoverage = null, preloa
   const mailStart = mailItems.some(it => !it.ack.replied_at && it.ack.status === 'confirmed' && !it.diffLines.length) ? 'confirm' : 'changes'
 
   if (state.loading) return <div className="pai"><style>{CSS}</style><div className="pai-head"><span className="pai-title">Vendor acknowledgements</span><span className="pai-sub">Checking the inbox…</span></div></div>
-  if (!prs.length && !fresh.length && !unread.length) return null
+  if (!prs.length && !fresh.length && !unread.length && !standalone) return null
 
   return (
     <div className="pai">

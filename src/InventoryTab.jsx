@@ -22,6 +22,7 @@ import InventoryImportModal from './components/InventoryImportModal'
 import InventorySmartMatches from './components/InventorySmartMatches'
 import { takePendingSub } from './lib/deepLink'
 import { getAckInboxCount } from './lib/prAcks'
+import PRAckInbox from './components/PRAckInbox'
 import InventoryProcurement from './components/InventoryProcurement'
 import InventoryReceiving from './components/InventoryReceiving'
 import InventoryPhotoEtching from './components/InventoryPhotoEtching'
@@ -233,7 +234,7 @@ export default function InventoryTab({ onOpenOrder, canReset = false }) {
       <div className="sb-page-head inv-head">
         <div>
           <div className="sb-page-eyebrow">Inventory</div>
-          <h1 className="sb-page-title">{view === 'matches' ? 'Smart Matches' : view === 'needs' ? 'Needs Ordering' : view === 'position' ? 'Stone Position' : view === 'yard' ? 'Yard' : view === 'procurement' ? 'Procurement' : view === 'receiving' ? 'Receiving' : view === 'photos' ? 'Photos & Etching' : view === 'suppliers' ? 'Suppliers' : 'Yard'}</h1>
+          <h1 className="sb-page-title">{view === 'matches' ? 'Smart Matches' : view === 'needs' ? 'Needs Ordering' : view === 'position' ? 'Stone Position' : view === 'yard' ? 'Yard' : view === 'procurement' ? 'Procurement' : view === 'acks' ? 'Acknowledgements' : view === 'receiving' ? 'Receiving' : view === 'photos' ? 'Photos & Etching' : view === 'suppliers' ? 'Suppliers' : 'Yard'}</h1>
         </div>
         <div className="inv-head-actions">
           <div className="inv-seg">
@@ -241,7 +242,8 @@ export default function InventoryTab({ onOpenOrder, canReset = false }) {
             <button type="button" className={`inv-seg-btn${view === 'matches' ? ' on' : ''}`} onClick={() => setView('matches')}>Smart Matches</button>
             <button type="button" className={`inv-seg-btn${view === 'needs' ? ' on' : ''}`} onClick={() => setView('needs')}>Needs Ordering</button>
             <button type="button" className={`inv-seg-btn${view === 'position' ? ' on' : ''}`} onClick={() => setView('position')}>Stone Position</button>
-            <button type="button" className={`inv-seg-btn${view === 'procurement' ? ' on' : ''}`} onClick={() => setView('procurement')} title={ackCount > 0 ? `${ackCount} vendor acknowledgement${ackCount === 1 ? '' : 's'} to check` : undefined}>Procurement{ackCount > 0 ? <span style={{ marginLeft: 6, background: '#B3261E', color: '#fff', borderRadius: 999, fontSize: 10.5, fontWeight: 800, padding: '1px 7px' }}>{ackCount}</span> : null}</button>
+            <button type="button" className={`inv-seg-btn${view === 'procurement' ? ' on' : ''}`} onClick={() => setView('procurement')}>Procurement</button>
+            <button type="button" className={`inv-seg-btn${view === 'acks' ? ' on' : ''}`} onClick={() => setView('acks')} title={ackCount > 0 ? `${ackCount} vendor acknowledgement${ackCount === 1 ? '' : 's'} to check` : undefined}>Acknowledgements{ackCount > 0 ? <span style={{ marginLeft: 6, background: '#B3261E', color: '#fff', borderRadius: 999, fontSize: 10.5, fontWeight: 800, padding: '1px 7px' }}>{ackCount}</span> : null}</button>
             <button type="button" className={`inv-seg-btn${view === 'receiving' ? ' on' : ''}`} onClick={() => setView('receiving')}>Receiving</button>
             <button type="button" className={`inv-seg-btn${view === 'suppliers' ? ' on' : ''}`} onClick={() => setView('suppliers')}>Suppliers</button>
             <button type="button" className={`inv-seg-btn${view === 'photos' ? ' on' : ''}`} onClick={() => setView('photos')}>Photos &amp; Etching</button>
@@ -272,8 +274,10 @@ export default function InventoryTab({ onOpenOrder, canReset = false }) {
       )}
 
       {view === 'procurement' && (
-        <InventoryProcurement autoNew={autoNewPR} onConsumeAutoNew={() => setAutoNewPR(false)} />
+        <InventoryProcurement autoNew={autoNewPR} onConsumeAutoNew={() => setAutoNewPR(false)} onOpenAcks={() => setView('acks')} />
       )}
+
+      {view === 'acks' && <PRAckInbox standalone onChanged={() => getAckInboxCount().then(setAckCount)} />}
 
       {view === 'receiving' && <InventoryReceiving />}
 

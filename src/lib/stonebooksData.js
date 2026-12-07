@@ -4970,10 +4970,13 @@ export async function deleteMapPin(id) {
   return { ok: true }
 }
 // Completed work at a cemetery — the "we've been here before" reference.
-export async function listInstallHistoryAtCemetery(cemeteryId, { limit = 100 } = {}) {
+// The stone spec columns the Cemeteries page prints per order (the same set
+// getOrderSpecRow reads; contractDieLabel / contractBaseLabel take them).
+const _CEM_ORDER_SPEC_COLS = 'grave_location, plot_section, shape, service_types, polish_level, granite_color, top_shape, sides, standard_size_code, width_inches, depth_inches, thickness_inches, height_inches, base_config, pricing'
+export async function listInstallHistoryAtCemetery(cemeteryId, { limit = 300 } = {}) {
   if (!cemeteryId) return []
   const { data, error } = await supabase.from('orders')
-    .select('id, order_number, primary_lastname, status, signed_at, target_completion_date, customer:customers(first_name, last_name)')
+    .select(`id, order_number, primary_lastname, status, signed_at, target_completion_date, ${_CEM_ORDER_SPEC_COLS}, customer:customers(first_name, last_name)`)
     .eq('cemetery_id', cemeteryId)
     .in('status', ['installed', 'closed'])
     .order('updated_at', { ascending: false })
@@ -5168,10 +5171,10 @@ export async function mergeCemeteries(fromId, toId) {
   return { ok: true, moved }
 }
 // The cemetery's open work — the detail card's "who's here" list.
-export async function listOrdersAtCemetery(cemeteryId, { limit = 80 } = {}) {
+export async function listOrdersAtCemetery(cemeteryId, { limit = 500 } = {}) {
   if (!cemeteryId) return []
   const { data, error } = await supabase.from('orders')
-    .select('id, order_number, primary_lastname, status, grave_location, plot_section, shape, service_types, customer:customers(first_name, last_name)')
+    .select(`id, order_number, primary_lastname, status, ${_CEM_ORDER_SPEC_COLS}, customer:customers(first_name, last_name)`)
     .eq('cemetery_id', cemeteryId)
     .or('archived.is.null,archived.eq.false')
     .not('status', 'in', '(closed,cancelled)')
@@ -5179,6 +5182,30 @@ export async function listOrdersAtCemetery(cemeteryId, { limit = 80 } = {}) {
     .limit(limit)
   if (error) { console.warn('[cem] listOrdersAtCemetery:', error.message); return [] }
   return data || []
+}
+// The current layout picture per order (stone or bronze): Map(orderId → { url, approved }).
+// A layout hangs on the order's job, or on the order itself for a lead.
+export async function getLayoutsForOrders(orderIds) {
+  const ids = [...new Set((orderIds || []).filter(Boolean))]
+  const out = new Map()
+  if (!ids.length) return out
+  try {
+    const jobToOrder = new Map()
+    for (let i = 0; i < ids.length; i += 150) {
+      const { data, error } = await supabase.from('jobs').select('id, order_id').in('order_id', ids.slice(i, i + 150))
+      if (error) { console.warn('[cem] getLayoutsForOrders jobs:', error.message); return out }
+      for (const j of (data || [])) jobToOrder.set(j.id, j.order_id)
+    }
+    const want = new Set(ids)
+    for (const p of await listCurrentProofRefs()) {
+      if (!p.layout_image_url) continue
+      const oid = (p.order_id && want.has(p.order_id)) ? p.order_id : jobToOrder.get(p.job_id)
+      if (!oid) continue
+      const cur = out.get(oid)
+      if (!cur || (p.approved_at && !cur.approved)) out.set(oid, { url: p.layout_image_url, approved: !!p.approved_at })
+    }
+  } catch (e) { console.warn('[cem] getLayoutsForOrders:', e?.message || e) }
+  return out
 }
 export async function listPermitTemplatesForCemetery(cemeteryId) {
   if (!cemeteryId) return []

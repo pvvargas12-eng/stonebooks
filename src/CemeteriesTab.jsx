@@ -15,11 +15,12 @@ import {
   listCemeteriesWithPermit, updateCemeteryPermit, createCemetery,
   listCemeteryMaps, addCemeteryMap, updateCemeteryMap, deleteCemeteryMap, countCemeteryMaps,
   cemeteryRefCounts, mergeCemeteries, renameCemetery, listOrdersAtCemetery, listPermitTemplatesForCemetery,
-  listMapPins, addMapPin, deleteMapPin, listInstallHistoryAtCemetery,
+  listMapPins, addMapPin, deleteMapPin, listInstallHistoryAtCemetery, getLayoutsForOrders,
   getCurrentStaffName, properName,
 } from './lib/stonebooksData'
 import { listCemeteryRules, listCemeteryDocuments, countCemeteryRules, checkOrderAgainstRules, orderSectionText } from './lib/cemeteryRules'
 import { CemeteryRulesCard, CemeteryDocumentsCard } from './components/CemeteryRules'
+import { contractDieLabel, contractBaseLabel } from './lib/jobComponents'
 
 const famOfOrder = (o) => properName(o?.primary_lastname
   || [o?.customer?.first_name, o?.customer?.last_name].filter(Boolean).join(' ')
@@ -539,13 +540,44 @@ function CemeteryDetail({ cem, list = [], say, onSaved, onOpenOrder, onStartMerg
   )
 }
 
-// What's happening AT this cemetery — open orders/leads, the permit templates
-// bound to it, and the install HISTORY (completed work — "we've been here").
-function CemeteryWork({ cem, openOrders, onOpenOrder, rules }) {
+// What's happening AT this cemetery: every order here, open and closed, with
+// the stone that was sold (die and base as the contract prints them), the grave
+// location, the layout when there is one, and the permit templates bound here.
+// Paul 2026-12-07: "must have stone specs in a column here just like inventory,
+// die and base, or if it's slant only it would say that; I don't want scoping or
+// anything, just orders open or closed; if it's an inscription it must be noted;
+// if I type GC for Alpine I want to see all the ones for GC; a button that says
+// see layout so the customer could see an example, same for bronzes."
+const SHAPE_WORD = { die: 'Upright', 'double-die': 'Double upright', slant: 'Slant', 'double-slant': 'Double slant', grass: 'Flat marker', flat: 'Flat marker', hickey: 'Hickey', bevel: 'Bevel', bench: 'Bench' }
+const CLOSED_STATUSES = new Set(['installed', 'closed'])
+function orderStoneCols(o) {
+  const types = Array.isArray(o?.service_types) ? o.service_types : []
+  const isStone = types.some(t => ['NEW_STONE', 'CIVIC_MEMORIAL', 'MAUSOLEUM'].includes(t))
+  const isBronze = types.some(t => ['BRONZE', 'BRONZE_MARKER'].includes(t))
+  let die = '', base = ''
+  try { die = contractDieLabel(o) || '' } catch { die = '' }
+  try { base = contractBaseLabel(o) || '' } catch { base = '' }
+  // An order with no base still builds the bare word "Base": a real base line
+  // carries a size, or words the office typed over it.
+  const typedBase = String(o?.pricing?.lineItemLabels?.['base-block'] || o?.base_config?.baseTextOverride || '').trim()
+  if (base && !typedBase && !/[0-9]/.test(base)) base = ''
+  const shape = SHAPE_WORD[o?.shape] || ''
+  const kind = isStone ? (shape || 'New stone') : isBronze ? 'Bronze' : types.includes('INSCRIPTION') ? 'Inscription' : (types[0] ? String(types[0]).replace(/_/g, ' ').toLowerCase().replace(/^./, c => c.toUpperCase()) : (shape || ''))
+  const tone = isStone ? 'stone' : isBronze ? 'bronze' : types.includes('INSCRIPTION') ? 'insc' : 'other'
+  // An inscription or repair is work on a stone that is already there: the
+  // order often carries no stone spec at all.
+  const noSpec = !die && !base
+  return { kind, tone, die, base, isStone, noSpec, baseNote: !base && die && isStone ? `${shape || 'Die'} only, no base` : '' }
+}
+
+function CemeteryWork({ cem, openOrders, onOpenOrder, rules, preloadLayouts = null }) {
   const [templates, setTemplates] = useState(null)
   const [history, setHistory] = useState(null)
+  const [layouts, setLayouts] = useState(() => preloadLayouts || new Map())
   const [showAll, setShowAll] = useState(false)
-  const [showAllHist, setShowAllHist] = useState(false)
+  const [which, setWhich] = useState('open')
+  const [q, setQ] = useState('')
+  const [peek, setPeek] = useState(null)
 
   useEffect(() => {
     let alive = true
@@ -556,11 +588,33 @@ function CemeteryWork({ cem, openOrders, onOpenOrder, rules }) {
     return () => { alive = false }
   }, [cem.id])
 
-  const orders = openOrders
+  const all = useMemo(() => {
+    const seen = new Set(), out = []
+    for (const o of [...(openOrders || []), ...(history || [])]) {
+      if (seen.has(o.id)) continue
+      seen.add(o.id)
+      out.push({ ...o, _closed: CLOSED_STATUSES.has(o.status), _cols: orderStoneCols(o), _sec: orderSectionText(o) || '' })
+    }
+    return out
+  }, [openOrders, history])
+  const idKey = all.map(o => o.id).join(',')
+  useEffect(() => {
+    if (!idKey || preloadLayouts) return
+    let alive = true
+    getLayoutsForOrders(idKey.split(',')).then(m => { if (alive) setLayouts(m) })
+    return () => { alive = false }
+  }, [idKey, preloadLayouts])
+
+  const loading = openOrders === null || history === null
+  const nOpen = all.filter(o => !o._closed).length, nClosed = all.length - nOpen
   const hasRules = (rules || []).some(r => r.scope !== 'general')
-  const rows = orders ? (showAll ? orders : orders.slice(0, 10)) : null
-  const histRows = history ? (showAllHist ? history : history.slice(0, 10)) : null
-  const yearOf = (o) => String(o.target_completion_date || o.signed_at || '').slice(0, 4) || null
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
+  const shown = all.filter(o => which === 'all' || (which === 'closed') === o._closed).filter(o => {
+    if (!words.length) return true
+    const hay = [famOfOrder(o), o.order_number, o._sec, o._cols.kind, o._cols.die, o._cols.base].join(' ').toLowerCase()
+    return words.every(w => hay.includes(w))
+  })
+  const rows = (showAll || words.length) ? shown : shown.slice(0, 12)
   return (
     <section className="cmt-card">
       <h2 className="cmt-h2">Orders here</h2>
@@ -571,53 +625,61 @@ function CemeteryWork({ cem, openOrders, onOpenOrder, rules }) {
             : <>Permit template{templates.length === 1 ? '' : 's'}: {templates.map(t => t.title).join(' · ')}</>}
         </div>
       )}
-      <div className="cmt-hint" style={{ margin: '10px 0 6px' }}>
-        {orders === null ? 'Loading open orders…' : `${orders.length} open order${orders.length === 1 ? '' : 's'} and lead${orders.length === 1 ? '' : 's'} at this cemetery${hasRules ? ', each checked against its section\'s rule' : ''}.`}
+      <div className="cmt-ordbar">
+        <input className="cmt-ordsearch" type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search a section, family, order number or stone (try GC)" />
+        <div className="cmt-ordchips">
+          {[['open', `Open ${nOpen}`], ['closed', `Closed ${nClosed}`], ['all', `All ${all.length}`]].map(([k, label]) => (
+            <button key={k} type="button" className={`cmt-ordchip${which === k ? ' on' : ''}`} onClick={() => setWhich(k)}>{label}</button>
+          ))}
+        </div>
       </div>
-      {rows && rows.length > 0 && (
+      <div className="cmt-hint" style={{ margin: '8px 0 6px' }}>
+        {loading ? 'Loading the orders…' : words.length ? `${shown.length} match${shown.length === 1 ? '' : 'es'} for "${q.trim()}".` : `${shown.length} order${shown.length === 1 ? '' : 's'} shown${hasRules ? ', each open one checked against its section rule' : ''}.`}
+      </div>
+      {rows.length > 0 && (
         <div className="cmt-workscroll">
-          <div className="cmt-workrows cmt-workrows-o">
+          <div className="cmt-ordgrid">
+            <div className="cmt-ordhead"><span>Family</span><span>Order</span><span>Grave location</span><span>Die</span><span>Base</span><span>Layout</span><span>Status</span></div>
             {rows.map(o => {
-              const chk = hasRules ? checkOrderAgainstRules(rules, o) : null
+              const c = o._cols
+              const chk = hasRules && !o._closed ? checkOrderAgainstRules(rules, o) : null
+              const lay = layouts.get(o.id)
               return (
-                <button key={o.id} type="button" className="cmt-workrow cmt-workrow-o" onClick={() => onOpenOrder?.(o.id)}
-                  title="Open the order">
-                  <span className="cmt-workrow-fam">{famOfOrder(o)}</span>
+                <div key={o.id} className="cmt-ordrow">
+                  <span className="cmt-ordfam">
+                    <button type="button" className="cmt-ordopen" onClick={() => onOpenOrder?.(o.id)} title="Open the order">{famOfOrder(o)}</button>
+                    {c.kind && <span className={`cmt-ordkind cmt-ordkind-${c.tone}`}>{c.kind.toUpperCase()}</span>}
+                  </span>
                   <span className="cmt-workrow-num">{o.order_number || 'DRAFT'}</span>
-                  <span className="cmt-workrow-sec">{orderSectionText(o) || 'no section on the order'}</span>
-                  {chk ? <span className={`cmr-check cmr-check-${chk.tone}`}>{chk.text}</span> : <span />}
-                  <span className="cmt-workrow-status">{String(o.status || '').replace(/_/g, ' ')}</span>
-                </button>
+                  <span className="cmt-ordsec">{o._sec || <em>no section on the order</em>}{chk ? <span className={`cmr-check cmr-check-${chk.tone}`}>{chk.text}</span> : null}</span>
+                  <span className="cmt-ordspec">{c.die || <em>{c.isStone ? 'no die size on the order' : 'no stone specs on the order'}</em>}</span>
+                  <span className="cmt-ordspec">{c.base || <em>{c.baseNote || (c.noSpec ? '' : 'none')}</em>}</span>
+                  <span>{lay ? <button type="button" className="cmt-ordlay" onClick={() => setPeek({ ...lay, title: famOfOrder(o), sub: [c.kind, c.die, o._sec].filter(Boolean).join(' · ') })}>See layout</button> : null}</span>
+                  <span className={`cmt-ordstat${o._closed ? ' closed' : ''}`}>{o._closed ? 'CLOSED' : 'OPEN'}</span>
+                </div>
               )
             })}
           </div>
         </div>
       )}
-      {orders && orders.length > 10 && (
+      {!loading && rows.length === 0 && <div className="cmt-hint">{words.length ? 'Nothing here matches that.' : 'No orders in this list.'}</div>}
+      {!words.length && shown.length > 12 && (
         <button type="button" className="cmt-btn cmt-btn-quiet" style={{ marginTop: 8 }} onClick={() => setShowAll(v => !v)}>
-          {showAll ? 'Show fewer' : `Show all ${orders.length}`}
+          {showAll ? 'Show fewer' : `Show all ${shown.length}`}
         </button>
       )}
-
-      <div className="cmt-hint" style={{ margin: '16px 0 6px', fontWeight: 700, color: '#6b6256' }}>
-        {history === null ? 'Loading install history…' : `Install history — ${history.length} completed job${history.length === 1 ? '' : 's'} here.`}
-      </div>
-      {histRows && histRows.length > 0 && (
-        <div className="cmt-workrows">
-          {histRows.map(o => (
-            <button key={o.id} type="button" className="cmt-workrow" onClick={() => onOpenOrder?.(o.id)}
-              title="Open the order">
-              <span className="cmt-workrow-fam">{famOfOrder(o)}</span>
-              <span className="cmt-workrow-num">{o.order_number || '—'}</span>
-              <span className="cmt-workrow-status">{String(o.status || '').replace(/_/g, ' ')}{yearOf(o) ? ` · ${yearOf(o)}` : ''}</span>
-            </button>
-          ))}
+      {peek && (
+        <div className="cmt-layscrim" onClick={(e) => { if (e.target === e.currentTarget) setPeek(null) }}>
+          <div className="cmt-laybox" role="dialog" aria-label="Layout">
+            <div className="cmt-layhead">
+              <div className="cmt-laytitle">{peek.title}<small>{peek.sub}{peek.approved ? ' · approved layout' : ' · layout not approved yet'}</small></div>
+              <button type="button" className="cmt-btn cmt-btn-quiet" onClick={() => setPeek(null)}>Close</button>
+            </div>
+            {/\.pdf(\?|$)/i.test(peek.url)
+              ? <iframe className="cmt-layframe" src={peek.url} title="Layout" />
+              : <img className="cmt-layimg" src={peek.url} alt={`Layout for ${peek.title}`} />}
+          </div>
         </div>
-      )}
-      {history && history.length > 10 && (
-        <button type="button" className="cmt-btn cmt-btn-quiet" style={{ marginTop: 8 }} onClick={() => setShowAllHist(v => !v)}>
-          {showAllHist ? 'Show fewer' : `Show all ${history.length}`}
-        </button>
       )}
     </section>
   )
@@ -867,6 +929,39 @@ const CSS = `
   .cmt-workrow-num { font-size: 12px; color: #234c8a; font-family: ui-monospace, monospace; }
   .cmt-workrow-status { font-size: 12px; color: #8a8a85; }
   .cmt-workscroll { overflow-x: auto; }
+  .cmt-ordbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+  .cmt-ordsearch { flex: 1 1 260px; min-width: 0; font: inherit; font-size: 13.5px; padding: 8px 12px; border: 1px solid #d9d2c0; border-radius: 9px; background: #fff; }
+  .cmt-ordchips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .cmt-ordchip { font: inherit; font-size: 12.5px; font-weight: 700; padding: 6px 12px; border-radius: 999px; border: 1px solid #d9d2c0; background: #fff; color: #55503f; cursor: pointer; white-space: nowrap; }
+  .cmt-ordchip.on { background: #1e2d3d; border-color: #1e2d3d; color: #fff; }
+  .cmt-ordgrid { min-width: 980px; }
+  .cmt-ordhead, .cmt-ordrow { display: grid; grid-template-columns: minmax(150px, 1.2fr) 92px minmax(130px, 1fr) minmax(170px, 1.6fr) minmax(150px, 1.3fr) 96px 70px; gap: 0 12px; align-items: start; }
+  .cmt-ordhead { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #8a8a85; padding: 6px 4px; border-bottom: 1px solid #e6e0d2; }
+  .cmt-ordrow { padding: 8px 4px; border-bottom: 0.5px solid #f1efeb; font-size: 13px; }
+  .cmt-ordrow:hover { background: #faf8f4; }
+  .cmt-ordhead > *, .cmt-ordrow > * { min-width: 0; overflow-wrap: anywhere; }
+  .cmt-ordfam { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+  .cmt-ordopen { font: inherit; font-size: 13.5px; font-weight: 700; color: #1e2d3d; background: none; border: none; padding: 0; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+  .cmt-ordopen:hover { text-decoration: underline; }
+  .cmt-ordkind { font-size: 10px; font-weight: 800; letter-spacing: 0.04em; border-radius: 999px; padding: 1px 8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cmt-ordkind-stone { background: #f4ecd6; color: #7a5a08; }
+  .cmt-ordkind-bronze { background: #e7effa; color: #1D4F8C; }
+  .cmt-ordkind-insc { background: #e3f3ea; color: #15724a; }
+  .cmt-ordkind-other { background: #eeece6; color: #6B6456; }
+  .cmt-ordsec { color: #55503f; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+  .cmt-ordspec { color: #2b2b28; line-height: 1.35; }
+  .cmt-ordrow em { font-style: normal; color: #a09a8c; font-size: 12px; }
+  .cmt-ordlay { font: inherit; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 8px; border: 1px solid #9A7209; background: #fff; color: #9A7209; cursor: pointer; white-space: nowrap; }
+  .cmt-ordlay:hover { background: #9A7209; color: #fff; }
+  .cmt-ordstat { font-size: 10.5px; font-weight: 800; letter-spacing: 0.04em; color: #15724a; text-align: right; }
+  .cmt-ordstat.closed { color: #8a8a85; }
+  .cmt-layscrim { position: fixed; inset: 0; background: rgba(15,20,25,0.72); z-index: 1300; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .cmt-laybox { background: #fff; border-radius: 14px; padding: 14px 16px; width: min(1100px, 100%); max-height: 94vh; display: flex; flex-direction: column; min-width: 0; }
+  .cmt-layhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
+  .cmt-laytitle { font-size: 18px; font-weight: 800; color: #1e2d3d; min-width: 0; overflow-wrap: anywhere; }
+  .cmt-laytitle small { display: block; font-size: 12.5px; font-weight: 400; color: #6b6256; margin-top: 2px; }
+  .cmt-layimg { max-width: 100%; max-height: 80vh; object-fit: contain; align-self: center; }
+  .cmt-layframe { width: 100%; height: 80vh; border: 0.5px solid #e6e0d2; border-radius: 8px; }
   .cmt-workrows-o { min-width: 640px; }
   .cmt-workrow-o { display: grid; grid-template-columns: minmax(120px, 1.2fr) 92px minmax(110px, 1fr) minmax(150px, 1.5fr) 100px; align-items: center; }
   .cmt-workrow-o .cmt-workrow-status { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

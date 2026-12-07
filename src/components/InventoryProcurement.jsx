@@ -13,7 +13,7 @@ import StonePREditor from './StonePREditor'
 import StonePRWorkspace from './StonePRWorkspace'
 import PRAckModal from './PRAckModal'
 import PREmailModal from './PREmailModal'
-import PRAckInbox from './PRAckInbox'
+import { getAckCoverageByPr } from '../lib/prAcks'
 
 const fmtDate = (d) => {
   if (!d) return '—'
@@ -34,7 +34,7 @@ const daysSince = (v, nowMs) => { if (!v) return null; const t = new Date(String
 const shortDate = (v) => { const d = new Date(v); return isNaN(d) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) }
 const STATUS_LABEL = { draft: 'Draft', submitted: 'Submitted', ordered: 'Ordered', received: 'Received', cancelled: 'Cancelled' }
 
-export default function InventoryProcurement({ autoNew = false, onConsumeAutoNew }) {
+export default function InventoryProcurement({ autoNew = false, onConsumeAutoNew, onOpenAcks = null }) {
   const [kind, setKind] = useState('stone')
   const K = prKind(kind)
   const [prs, setPrs] = useState([])
@@ -64,6 +64,13 @@ export default function InventoryProcurement({ autoNew = false, onConsumeAutoNew
     setLoading(false)
   }, [kind])
   useEffect(() => { load() }, [load])
+  // The acknowledgements live on their own Inventory tab; this table only wears the count.
+  useEffect(() => {
+    if (kind !== 'stone') return
+    let alive = true
+    getAckCoverageByPr().then(m => { if (alive) setAckCov(m) })
+    return () => { alive = false }
+  }, [kind, prs])
 
   // Opened via the Dashboard "Build PR" button → auto-open the (stone) builder once.
   useEffect(() => {
@@ -148,7 +155,7 @@ export default function InventoryProcurement({ autoNew = false, onConsumeAutoNew
 
       {banner && <div className={`ipr-banner ipr-banner-${banner.kind}`}>{banner.text}<button type="button" className="ipr-banner-x" onClick={() => setBanner(null)}>×</button></div>}
 
-      {kind === 'stone' && !loadErr && <PRAckInbox onChanged={load} onCoverage={setAckCov} />}
+      {kind === 'stone' && !loadErr && onOpenAcks && <div style={{ fontSize: 12.5, color: '#6B6456', margin: '0 0 10px' }}>Vendor acknowledgements are on their own tab. <button type="button" onClick={onOpenAcks} style={{ font: 'inherit', fontWeight: 700, color: '#9A7209', background: 'none', border: 'none', padding: 0, cursor: 'pointer', textDecoration: 'underline' }}>Open Acknowledgements</button></div>}
 
       {loading ? (
         <div className="sb-empty">Loading purchase requests…</div>
