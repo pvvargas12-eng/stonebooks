@@ -97,8 +97,13 @@ const TYPE_CHIPS = [
   { code: 'all',         label: 'All' },
   { code: 'new_stone',   label: 'New stone',   svc: ['NEW_STONE'] },
   { code: 'bronze',      label: 'Bronze Services', svc: ['BRONZE', 'BRONZE_MARKER'] },
-  { code: 'inscription', label: 'Inscription', svc: ['INSCRIPTION'] },
 ]
+// Paul 2026-12-08: "remove inscriptions" — the hub is new stone + bronze only.
+// An inscription-only order is out of Layouts needed and Estimate layouts (a
+// stone or bronze order that also carries an inscription stays). The Layout
+// library keeps every picture.
+const HUB_SVC = ['NEW_STONE', 'BRONZE', 'BRONZE_MARKER']
+const inHub = (o) => (o?.service_types || []).some(t => HUB_SVC.includes(t))
 const SORTS = [
   { code: 'urgency', label: 'Urgency' },
   { code: 'oldest',  label: 'Oldest first' },
@@ -109,8 +114,10 @@ const SORTS = [
 // "distinguish new stone that needs layout and bronze marker that needs layout").
 const svcTag = (o) => {
   const svc = o?.service_types || []
-  if (svc.includes('NEW_STONE')) return { label: 'NEW STONE', cls: 'stone' }
-  if (svc.includes('BRONZE') || svc.includes('BRONZE_MARKER')) return { label: 'BRONZE', cls: 'bronze' }
+  const bronze = svc.includes('BRONZE') || svc.includes('BRONZE_MARKER')
+  // A combined order sits under both chips, so the tag says both (Ang).
+  if (svc.includes('NEW_STONE')) return { label: bronze ? 'NEW STONE + BRONZE' : 'NEW STONE', cls: 'stone' }
+  if (bronze) return { label: 'BRONZE', cls: 'bronze' }
   if (svc.includes('INSCRIPTION')) return { label: 'INSCRIPTION', cls: 'insc' }
   return null
 }
@@ -160,6 +167,7 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
       // even though the customer's name was sitting right on the job.
       const raw = job.order || null
       const order = raw ? (raw.customer ? raw : { ...raw, customer: job.customer || null }) : null
+      if (!inHub(order)) continue
       let state = designStateFor(order, job, currentProofsByJob)
       if (!state) continue
       if (state === 'due' && floorDone.has(job.id)) state = 'approved'
@@ -544,7 +552,7 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
 
   // ── Estimate-layout (lead) rows ────────────────────────────────────────────
   const estimateRows = useMemo(() => {
-    let list = (orders || []).filter(o => orderIsEstimateLayout(o) && !o.archived && !o.lost_at)
+    let list = (orders || []).filter(o => orderIsEstimateLayout(o) && inHub(o) && !o.archived && !o.lost_at)
     list = list.filter(typeMatch)
     if (search.trim()) {
       const q = search.trim().toLowerCase()
