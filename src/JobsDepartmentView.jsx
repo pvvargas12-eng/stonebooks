@@ -142,9 +142,14 @@ export default function JobsDepartmentView({
   // Load. Pulls jobs + orders in parallel. Orders are forward-loaded for
   // Phase 1B Sales Hub (which needs orders, not jobs, for its lead pipeline).
   // Today they're only consumed if the operator opens the Phase 1B surface.
-  const loadJobs = useCallback(async () => {
+  // silent = refresh the data under a mounted hub. The loading flag swaps the
+  // hub for a "Loading…" line, which UNMOUNTS it — the Design Hub lost its
+  // tab, filters and scroll on every action, and the approval-email preview
+  // that should open after an upload never appeared (2026-12-08).
+  const loadJobs = useCallback(async (opts) => {
+    const silent = opts?.silent === true
     setLoadErr(null)
-    setLoading(true)
+    if (!silent) setLoading(true)
     try {
       const [jobData, orderData, proofMap, proofOrderIds] = await Promise.all([
         getJobs({ includeClosed: false, limit: 2000 }),
@@ -381,7 +386,7 @@ export default function JobsDepartmentView({
             currentProofOrderIds={currentProofOrderIds}
             onOpenJob={onOpenJob}
             onOpenOrder={onOpenOrderDetail}
-            onReload={loadJobs}
+            onReload={() => loadJobs({ silent: true })}
           />
         ) : hub === 'installation' ? (
           <div className="sb-crm-container">

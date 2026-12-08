@@ -32,6 +32,14 @@ export default function CompletionEmailModal({ task, onClose, onChanged }) {
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [dropOff, setDropOff] = useState(false)   // the cemetery installs it (bronzes, flats)
+  // Paul 2026-12-08: "a button that says convert to spanish" — the same letter
+  // in Spanish, signed by Denise. Flipping re-writes subject + message.
+  const [lang, setLang] = useState('en')
+  const rewrite = (nextLang, nextDrop) => {
+    if (!order) return
+    const d = buildCompletionEmailDraft(order, order.customer, { dropOff: nextDrop, lang: nextLang })
+    setSubject(d.subject); setBody(d.body)
+  }
   const [gate, setGate] = useState(false)
   const [attachments, setAttachments] = useState(null)   // null until built for the gate
   const [busy, setBusy] = useState(false)
@@ -145,7 +153,7 @@ export default function CompletionEmailModal({ task, onClose, onChanged }) {
               <input type="checkbox" checked={dropOff} onChange={e => {
                 const v = e.target.checked; setDropOff(v)
                 // Re-write the letter in the other wording (any hand edits are replaced).
-                if (order) setBody(buildCompletionEmailDraft(order, order.customer, { dropOff: v }).body)
+                if (order) setBody(buildCompletionEmailDraft(order, order.customer, { dropOff: v, lang }).body)
               }} />
               <span>Dropped off — the cemetery installs it (bronzes, flat markers). Unticked = we set it.</span>
             </label>
@@ -180,6 +188,14 @@ export default function CompletionEmailModal({ task, onClose, onChanged }) {
               </div>
             )}
             {err && <div className="sb-cem-warn">{err}</div>}
+            <div className="sb-cem-langrow">
+              {lang === 'es' && <span className="sb-cem-langnote">In Spanish, signed by Denise. Typed changes were replaced.</span>}
+              <button type="button" className="sb-cem-lang" disabled={busy}
+                title="Re-writes the subject and the message. Anything typed by hand is replaced."
+                onClick={() => { const n = lang === 'es' ? 'en' : 'es'; setLang(n); rewrite(n, dropOff) }}>
+                {lang === 'es' ? 'Back to English' : 'Convert to Spanish'}
+              </button>
+            </div>
             <div className="sb-cem-actions">
               <button type="button" className="sb-cem-cancel" onClick={onClose} disabled={busy}>Close</button>
               <button type="button" className="sb-cem-go" disabled={busy || !to.trim() || !body.trim() || owedBlocks} onClick={openGate}
@@ -217,7 +233,11 @@ const CSS = `
   .sb-cem-ack input { width: 16px; height: 16px; }
   .sb-cem-sent { background: rgba(31,122,61,0.10); color: #1f7a3d; font-size: 12.5px; font-weight: 700; border-radius: 8px; padding: 8px 10px; margin-bottom: 4px; }
   .sb-cem-note { font-size: 12.5px; color: #6B6456; margin-top: 6px; }
-  .sb-cem-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+  .sb-cem-langrow { display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; min-width: 0; }
+  .sb-cem-langnote { font-size: 12px; color: #6B6456; min-width: 0; overflow-wrap: anywhere; }
+  .sb-cem-lang { background: #fff; color: #7a5a08; border: 1px solid #9A7209; border-radius: 8px; padding: 8px 14px; font: inherit; font-weight: 700; cursor: pointer; }
+  .sb-cem-lang:disabled { opacity: 0.5; cursor: default; }
+  .sb-cem-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
   .sb-cem-cancel { background: none; border: 1px solid #D9D2C0; border-radius: 8px; padding: 8px 14px; font: inherit; cursor: pointer; }
   .sb-cem-go { background: #16150F; color: #C9A468; border: none; border-radius: 8px; padding: 8px 16px; font: inherit; font-weight: 800; cursor: pointer; }
   .sb-cem-go:disabled { opacity: 0.5; cursor: default; }

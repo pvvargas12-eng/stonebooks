@@ -70,19 +70,24 @@ function urgencyFor(state, ageDays) {
 // milestone-ladder writer the Orders/Jobs design dropdowns use.
 const STATUS_BOX = [
   { code: 'due',           label: 'Needs design',     write: 'not_created' },
+  // SENT-TRUTH (2026-12-08): a layout on file is NOT "sent" until somebody
+  // says so. "ready" = layout made, not out yet; "need_approval" = it went out
+  // (the job reads Layout sent, or an approval link was emailed / opened).
+  { code: 'ready',         label: 'Layout ready, not sent', write: 'layout_created' },
   // Writes layout_sent since 2026-08-17 — "Sent to customer" used to write
   // layout_created because the sent status didn't exist yet.
   { code: 'need_approval', label: 'Sent to customer', write: 'layout_sent' },
   { code: 'revision',      label: 'Revision',         write: 'needs_adjustments' },
   { code: 'approved',      label: 'Approved',         write: 'layout_approved' },
 ]
-const STATE_ORDER = { due: 0, revision: 1, need_approval: 2, approved: 3 }
+const STATE_ORDER = { due: 0, revision: 1, ready: 2, need_approval: 3, approved: 4 }
 const URG_RANK = { urgent: 0, soon: 1, none: 2 }
 
 const TILES = [
   { code: 'due',           label: 'Layouts due',  tone: 'red' },
   { code: 'revision',      label: 'Need revision', tone: 'amber' },
-  { code: 'need_approval', label: 'Need approval', tone: 'neutral' },
+  { code: 'ready',         label: 'Ready, not sent yet', tone: 'gold' },
+  { code: 'need_approval', label: 'Sent, waiting on family', tone: 'blue' },
   { code: 'approved',      label: 'Layouts approved', tone: 'green' },
 ]
 // Job-type slice — New stone / Bronze / Inscription are separate work streams
@@ -139,7 +144,12 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
     return () => { alive = false }
   }, [])
 
-  // ── ONE state machine → rows (contracted, 4 states) ────────────────────────
+  // Latest approval link per order (filled by the effect further down). It
+  // sits above the rows because "was it sent" reads it.
+  const [approvalByOrder, setApprovalByOrder] = useState({})
+  const [linksNonce, setLinksNonce] = useState(0)
+
+  // ── ONE state machine → rows (contracted) ──────────────────────────────────
   const layoutRows = useMemo(() => {
     const rows = []
     for (const job of (jobs || [])) {
@@ -153,11 +163,24 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
       let state = designStateFor(order, job, currentProofsByJob)
       if (!state) continue
       if (state === 'due' && floorDone.has(job.id)) state = 'approved'
+      // need_approval splits in two. SENT = the job's own design status reads
+      // Layout sent (the Sales / order dropdowns and this page's box write it),
+      // or the latest approval link went out (emailed, or the family opened
+      // it). Anything else has a layout that nobody has sent.
+      let sentBy = null
+      if (state === 'need_approval') {
+        const l = order?.id ? approvalByOrder[order.id] : null
+        const ls = l ? (l.displayStatus || l.status) : null
+        const linkOut = !!l && ['pending', 'viewed', 'expired'].includes(ls) && !!(l.emailed_at || l.viewed_at)
+        if (linkOut) sentBy = 'link'
+        else if (deriveDesignStatus(job) === 'layout_sent') sentBy = 'hand'
+        else state = 'ready'
+      }
       const ageDays = ageDaysOf(order, nowMs)
-      rows.push({ job, order, state, ageDays, urgency: urgencyFor(state, ageDays) })
+      rows.push({ job, order, state, sentBy, ageDays, urgency: urgencyFor(state, ageDays) })
     }
     return rows
-  }, [jobs, currentProofsByJob, nowMs, floorDone])
+  }, [jobs, currentProofsByJob, nowMs, floorDone, approvalByOrder])
 
   // ── Scroll memory — coming back from a job/order lands where you left off,
   // not at the top. Saved on row click, consumed once on the next mount.
@@ -173,7 +196,7 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
 
   // Tile counts — derived from the SAME rows (never items.length).
   const counts = useMemo(() => {
-    const c = { due: 0, revision: 0, need_approval: 0, approved: 0 }
+    const c = { due: 0, revision: 0, ready: 0, need_approval: 0, approved: 0 }
     for (const r of layoutRows) c[r.state]++
     return c
   }, [layoutRows])
@@ -181,7 +204,8 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
   // Approval-link pulse per order (sent / viewed / approved / changes
   // requested) — the loop status Paul couldn't see from the hub. Latest link
   // per order wins (listAllApprovalLinks is newest-first).
-  const [approvalByOrder, setApprovalByOrder] = useState({})
+  // Re-read after every action here (linksNonce) and whenever the window comes
+  // back into view, so a send made on the order page shows without a reload.
   useEffect(() => {
     let alive = true
     ;(preloadLinks ? Promise.resolve(preloadLinks) : listAllApprovalLinks()).then(links => {
@@ -191,7 +215,21 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
       setApprovalByOrder(m)
     }).catch(() => { /* badges are additive */ })
     return () => { alive = false }
+  }, [preloadLinks, linksNonce])
+  useEffect(() => {
+    if (preloadLinks) return undefined
+    const onVis = () => { if (document.visibilityState === 'visible') setLinksNonce(n => n + 1) }
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
   }, [preloadLinks])
+  // What just happened, said on the page (Paul 2026-12-08: "nothing updates
+  // when we send to customer ... it doesn't show").
+  const [notice, setNotice] = useState(null)   // { text, tone: 'ok' | 'err' }
+  useEffect(() => {
+    if (!notice) return undefined
+    const t = setTimeout(() => setNotice(null), 9000)
+    return () => clearTimeout(t)
+  }, [notice])
   const APPROVAL_LAB = { pending: 'Sent', viewed: 'Viewed by family', signed: 'Approved', changes_requested: 'Changes requested', expired: 'Link expired', revoked: 'Revoked' }
   // Tile-row numbers: latest link per order, bucketed by its display status.
   const approvalCounts = useMemo(() => {
@@ -255,8 +293,8 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
     setFollowup(f => ({ ...f, busy: true, error: null }))
     const res = await sendShopEmail({ to: to.trim(), subject, text: body, orderId: link.order_id })
     if (!res?.ok) { setFollowup(f => ({ ...f, busy: false, error: res?.error || 'Could not send.' })); return }
-    await markApprovalLinkEmailed(link.id, to.trim()).catch(() => {})
-    // The links are read once per mount, so stamp the copy on screen too.
+    const stamp = await markApprovalLinkEmailed(link.id, to.trim()).catch(e => ({ ok: false, error: e?.message }))
+    // Stamp the copy on screen too, so the row moves before the re-read lands.
     const sentAt = new Date().toISOString()
     setApprovalByOrder(m => (m[link.order_id]?.id === link.id
       ? { ...m, [link.order_id]: { ...m[link.order_id], emailed_at: sentAt, emailed_to: to.trim() } } : m))
@@ -268,11 +306,21 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
     // Sending the approval email IS the "layout sent" moment. Never downgrade
     // an approved / cut job on a re-send.
     const sentJob = followup.job || layoutRows.find(r => r.order?.id === link.order_id)?.job || null
+    let statusErr = null
     if (followup.kind === 'approval' && sentJob?.id && !['layout_approved', 'cut'].includes(deriveDesignStatus(sentJob))) {
-      await setOrderDesignStatus(sentJob.id, 'layout_sent').catch(() => {})
+      const sr = await setOrderDesignStatus(sentJob.id, 'layout_sent').catch(e => ({ ok: false, error: e?.message }))
+      if (sr && sr.ok === false) statusErr = sr.error || 'unknown error'
+    }
+    const famName = properName(link.order?.primary_lastname || '') || link.order?.order_number || 'the family'
+    const what = followup.kind === 'approval' ? 'Approval email' : 'Follow-up email'
+    if (stamp?.ok === false || statusErr) {
+      setNotice({ tone: 'err', text: `${what} for ${famName} WAS sent to ${to.trim()}, but Stonebooks could not record it (${stamp?.ok === false ? (stamp.error || 'the link stamp failed') : statusErr}). Set the row to "Sent to customer" by hand.` })
+    } else {
+      setNotice({ tone: 'ok', text: `${what} sent to ${to.trim()} for ${famName}.${followup.kind === 'approval' ? ' The row now reads Sent to customer.' : ''}` })
     }
     setFollowup(null)
     await onReload?.()
+    setLinksNonce(n => n + 1)
   }, [followup, onReload, layoutRows])
   const taskAdminCall = useCallback(async (link, days) => {
     if (taskedLinkIds.has(link.id)) return
@@ -313,7 +361,10 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
   const sendForApproval = useCallback(async (order, job) => {
     if (!order?.id || sendBusyId) return
     setSendBusyId(order.id); setSendErr(null)
-    const fail = (msg) => setSendErr({ orderId: order.id, msg })
+    const fail = (msg) => {
+      setSendErr({ orderId: order.id, msg })
+      setNotice({ tone: 'err', text: `${familyOf(order)}: ${msg}` })
+    }
     try {
       const [full, jobVers, ordVers] = await Promise.all([
         getOrderById(order.id),
@@ -378,16 +429,18 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
     if (nowMs == null) return { notSent, expired }
     const daysSince = (iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) ? null : Math.max(0, Math.floor((nowMs + 86400000 - t) / 86400000)) }
     for (const r of layoutRows) {
-      if (r.state !== 'need_approval' || !r.order?.id) continue
+      if ((r.state !== 'ready' && r.state !== 'need_approval') || !r.order?.id) continue
       const l = approvalByOrder[r.order.id] || null
       const s = l ? (l.displayStatus || l.status) : null
       const proof = currentProofsByJob?.get(r.job.id) || null
+      // A row somebody marked Sent to customer is not "not sent".
+      const unsent = r.state === 'ready'
       if (!l || s === 'revoked' || s === 'signed' || s === 'changes_requested') {
         // signed / changes requested with the row still waiting = a newer
         // layout went up after that answer and has not gone out.
-        notSent.push({ row: r, link: null, days: daysSince(proof?.uploaded_at), why: l ? 'new' : 'never' })
+        if (unsent) notSent.push({ row: r, link: null, days: daysSince(proof?.uploaded_at), why: l ? 'new' : 'never' })
       } else if (s === 'pending' && !l.emailed_at) {
-        notSent.push({ row: r, link: l, days: daysSince(l.created_at), why: 'noemail' })
+        if (unsent) notSent.push({ row: r, link: l, days: daysSince(l.created_at), why: 'noemail' })
       } else if (s === 'expired') {
         expired.push({ row: r, link: l, days: daysSince(l.expires_at), opened: !!l.viewed_at })
       }
@@ -543,15 +596,22 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
   const changeStatus = useCallback(async (row, code) => {
     const target = STATUS_BOX.find(s => s.code === code)
     if (!target || code === row.state) return
+    if (code === 'ready' && row.sentBy === 'link') {
+      window.alert('An approval link is already out with this family, so the row stays under Sent. Open the order to revoke the link first.')
+      return
+    }
     if (!row.job?.id) { window.alert('No job on this order yet — the design status lives on the job. Open the order first.'); return }
     setBusyId(row.job.id)
     try {
       const r = await setOrderDesignStatus(row.job.id, target.write)
       if (r && r.ok === false) { window.alert(r.error || 'Could not update the design status.'); return }
-      if ((code === 'need_approval' || code === 'revision') && !currentProofsByJob?.get(row.job.id)) {
+      if ((code === 'need_approval' || code === 'ready' || code === 'revision') && !currentProofsByJob?.get(row.job.id)) {
         window.alert('Saved on the job — but there is no layout image on file, so the row stays under "Needs design" until one is uploaded (Upload layout) or it is marked Approved.')
+      } else {
+        setNotice({ tone: 'ok', text: `${familyOf(row.order)} is now "${target.label}".` })
       }
       await onReload?.()
+      setLinksNonce(n => n + 1)
     } finally { setBusyId(null) }
   }, [onReload, currentProofsByJob])
 
@@ -714,6 +774,12 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
 
       {tab === 'layouts' ? (
         <>
+          {notice && (
+            <div className={`sb-dh2-notice sb-dh2-notice-${notice.tone}`} role="status">
+              <span>{notice.text}</span>
+              <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss">×</button>
+            </div>
+          )}
           {/* TILES */}
           <div className="sb-dh2-tiles">
             {TILES.map(t => (
@@ -915,8 +981,18 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
                     <span className={`sb-dh2-age sb-dh2-age-${r.urgency}`}>{r.ageDays != null ? `${r.ageDays}d` : '—'}</span>
                   )}
                   {r.order?.id && approvalBadge(r.order.id)}
+                  {r.sentBy === 'hand' && (
+                    <span className="sb-dh2-linkbadge sb-dh2-link-hand" title="Marked Sent to customer by hand. No approval link is out, so the family cannot approve online.">Marked sent, no link</span>
+                  )}
                   <span className="sb-dh2-row-spacer" />
-                  <button type="button" className="sb-dh2-createbtn"
+                  {r.state === 'ready' && r.order?.id && (
+                    <button type="button" className="sb-dh2-createbtn" disabled={!!sendBusyId}
+                      title="Builds the approval packet and opens the email preview. Nothing sends before you press Send there."
+                      onClick={e => { e.stopPropagation(); openApprovalEmail(r.order, r.job) }}>
+                      {sendBusyId === r.order.id ? 'Building…' : 'Send for approval'}
+                    </button>
+                  )}
+                  <button type="button" className={r.state === 'ready' ? 'sb-dh2-jobbtn' : 'sb-dh2-createbtn'}
                     onClick={e => { e.stopPropagation(); openUploader(r.order, r.job) }}
                     title="Upload the layout image right here — becomes the next proof version">
                     Upload layout
@@ -1171,7 +1247,7 @@ const CSS = `
   .sb-dh2-tab.on { background: #fff; color: #0f1419; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
   .sb-dh2-tab:hover:not(.on) { color: #4a463f; }
 
-  .sb-dh2-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 20px; }
+  .sb-dh2-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-bottom: 20px; }
   .sb-dh2-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; cursor: pointer; font: inherit;
     background: #fff; border: 0.5px solid rgba(0,0,0,0.08); border-left: 4px solid #cfcabb; border-radius: 12px; padding: 16px 18px; transition: box-shadow .12s, transform .12s; }
   .sb-dh2-tile:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(15,20,25,.08); }
@@ -1180,6 +1256,14 @@ const CSS = `
   .sb-dh2-tile-amber { border-left-color: #b8842a; background: #fdfaf2; }
   .sb-dh2-tile-neutral { border-left-color: #9aa0a6; }
   .sb-dh2-tile-green { border-left-color: #1d7a55; }
+  .sb-dh2-tile-gold { border-left-color: #9A7209; background: #fdfaf2; }
+  .sb-dh2-tile-blue { border-left-color: #1d6fa8; }
+  .sb-dh2-notice { display: flex; align-items: flex-start; gap: 10px; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13.5px; font-weight: 600; line-height: 1.4; }
+  .sb-dh2-notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .sb-dh2-notice button { background: none; border: none; font: inherit; font-size: 16px; line-height: 1; cursor: pointer; color: inherit; }
+  .sb-dh2-notice-ok { background: #f0f8f4; border: 1px solid #1d7a55; color: #17603f; }
+  .sb-dh2-notice-err { background: #fdf2f1; border: 1px solid #b54040; color: #b3261e; }
+  .sb-dh2-link-hand { color: #6a6a62; background: rgba(106,106,98,.12); }
 
   .sb-dh2-typechips { display: flex; gap: 6px; flex-wrap: wrap; margin: -8px 0 16px; }
   .sb-dh2-typechip { font: inherit; font-size: 12.5px; font-weight: 600; border: 1px solid #ddd6c6; background: #fff; border-radius: 999px; padding: 5px 14px; cursor: pointer; color: #6b6256; }
@@ -1296,6 +1380,7 @@ const CSS = `
   .sb-dh2-statusbox:disabled { opacity: .5; }
   .sb-dh2-st-due { border-color: #b54040; color: #b3261e; background: #fdf2f1; }
   .sb-dh2-st-revision { border-color: #b8842a; color: #8b6418; background: #fdf7ec; }
+  .sb-dh2-st-ready { border-color: #9A7209; color: #7a5a08; background: #fdfaf2; }
   .sb-dh2-st-need_approval { border-color: #1d6fa8; color: #1d6fa8; background: #f0f6fb; }
   .sb-dh2-st-approved { border-color: #1d7a55; color: #1d7a55; background: #f0f8f4; }
 

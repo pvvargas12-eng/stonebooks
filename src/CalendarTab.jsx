@@ -780,12 +780,17 @@ function EventEditor({ seed, me, staff, onClose, onSaved }) {
     if (isTaskType) {
       const assignee = [...who][0] || me
       if (!assignee) { setErr('Pick who the task goes to.'); setBusy(false); return }
+      // A check job always rides on an order or lead and says what to check.
+      if (type === 'check' && !(linked?.id || editing?.order_id)) { setErr('Attach the order or lead this check job is for.'); setBusy(false); return }
+      if (type === 'check' && !notes.trim()) { setErr('Write what needs to be checked in the notes.'); setBusy(false); return }
       const res = await addShopTask({
         title: t, assignee, assigneeKind: 'person',
         orderId: linked?.id || editing?.order_id || null,
         dueDate: day, createdBy: me, taskedBy: me,
         taskType: type === 'check' ? 'check_job' : 'general',
-        details: start ? { time: start } : null,
+        details: type === 'check'
+          ? { notes: notes.trim(), cemeteryId: linked?.cemetery?.id || null, cemeteryName: linked?.cemetery?.name || null, ...(start ? { time: start } : {}) }
+          : (start ? { time: start } : null),
       })
       setBusy(false)
       if (!res.ok) { setErr(res.error || 'Could not create the task.'); return }
@@ -853,13 +858,13 @@ function EventEditor({ seed, me, staff, onClose, onSaved }) {
             </div>
             {isTaskType && (
               <div className="cal2-firings" style={{ marginTop: 8 }}>
-                {type === 'check' ? 'A check job lands in the Task Command Center as a check-job task — attach the order below.' : 'A task lands in the Task Command Center too, assigned to the first person picked, due this date.'}
+                {type === 'check' ? 'A check job lands in the Task Command Center as a check-job task. It needs an order or lead attached below, and notes saying what to check.' : 'A task lands in the Task Command Center too, assigned to the first person picked, due this date.'}
               </div>
             )}
           </div>
 
           <div>
-            <div className="cal2-form-lab">Attach an order or lead</div>
+            <div className="cal2-form-lab">Attach an order or lead{type === 'check' ? ' (required)' : ''}</div>
             {linked || (editing?.order_id && linked === null) ? (
               <div className="cal2-kindrow">
                 <span className="cal2-kindchip on">
@@ -961,8 +966,8 @@ function EventEditor({ seed, me, staff, onClose, onSaved }) {
             </div>
           )}
 
-          <label><span>Notes (optional)</span>
-            <input className="cal2-input" placeholder="Address, gate code, what to bring…" value={notes} onChange={e => setNotes(e.target.value)} />
+          <label><span>{type === 'check' ? 'What needs to be checked (required)' : 'Notes (optional)'}</span>
+            <input className="cal2-input" placeholder={type === 'check' ? 'What to look at and bring back…' : 'Address, gate code, what to bring…'} value={notes} onChange={e => setNotes(e.target.value)} />
           </label>
 
           {err && <div className="cal2-err">{err}</div>}

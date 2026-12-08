@@ -546,7 +546,8 @@ export function classifyAttachment({ filename, contentType } = {}) {
 // buildCompletionEmailDraft writes ("… memorial is complete"). Paul 2026-10-27:
 // every closeout he sends must show in the Email Command Center, and a reply
 // to one must stand out.
-const _isCloseoutSubject = (s) => /memorial is complete/i.test(String(s || ''))
+// The Spanish letter's subject ("... monumento ... está terminado") counts too.
+const _isCloseoutSubject = (s) => /memorial is complete|monumento.*terminado/i.test(String(s || ''))
 
 export async function getEmailThreadsWorkspace({ limit = 3000 } = {}) {
   // body_text deliberately NOT selected — full bodies for 3000 messages were
@@ -655,14 +656,22 @@ export async function getEmailThreadsWorkspace({ limit = 3000 } = {}) {
 // reply is still unread. Two light selects (the outbound closeouts, then the
 // unread inbound rows from those customers) — never the whole mailbox.
 export async function getCloseoutReplyCount() {
-  const { data: outs, error } = await supabase.from('messages')
+  // Two reads of the SAME shape (English subject, Spanish subject) rather than
+  // one or() filter — the shape is already proven against prod.
+  const closeouts = (pattern) => supabase.from('messages')
     .select('customer_id, sent_at, created_at')
     .eq('direction', 'outbound').is('hidden_at', null).not('customer_id', 'is', null)
-    .ilike('subject', '%memorial is complete%')
+    .ilike('subject', pattern)
     .order('created_at', { ascending: false }).limit(500)
+  const [{ data: outsEn, error }, { data: outsEs }] = await Promise.all([
+    closeouts('%memorial is complete%'), closeouts('%monumento%terminado%'),
+  ])
   if (error) { console.warn('[email] closeout count:', error.message); return 0 }
   const sentBy = new Map()
-  for (const r of (outs || [])) if (!sentBy.has(r.customer_id)) sentBy.set(r.customer_id, Date.parse(r.sent_at || r.created_at) || 0)
+  for (const r of [...(outsEn || []), ...(outsEs || [])]) {
+    const at = Date.parse(r.sent_at || r.created_at) || 0
+    if (!sentBy.has(r.customer_id) || at > sentBy.get(r.customer_id)) sentBy.set(r.customer_id, at)
+  }
   if (!sentBy.size) return 0
   const { data: ins } = await supabase.from('messages')
     .select('customer_id, received_at, created_at')
@@ -4324,6 +4333,12 @@ export async function addShopTask({
   const t = (title || '').trim()
   if (!t) return { ok: false, error: 'Type the task.' }
   if (!assignee) return { ok: false, error: 'Pick who it goes to.' }
+  // Paul 2026-12-08: "check jobs must be attached to an order and should have
+  // notes for what you need." Enforced here so every surface obeys.
+  if (taskType === 'check_job') {
+    if (!orderId) return { ok: false, error: 'A check job must be attached to an order or lead.' }
+    if (!String(details?.notes || '').trim()) return { ok: false, error: 'Write what needs to be checked.' }
+  }
   const row = {
     title: t,
     assignee,
@@ -4497,7 +4512,40 @@ export async function getDropOffDefaultForOrder(orderId) {
   return (data || []).some(isDropOffJob)
 }
 
-export function buildCompletionEmailDraft(orderRow, customer, { dropOff = false } = {}) {
+// SPANISH (Paul 2026-12-08): "convert to spanish ... sign Denise & the
+// Shevchenko team since she's the Spanish speaker here." Same letter, same
+// drop-off branch, usted form; the review words stay Google / Yelp / Facebook
+// so completionEmailHtml still links them. The subject must keep matching
+// _isCloseoutSubject ("monumento ... terminado").
+function _completionEmailDraftEs(orderRow, customer, dropOff) {
+  const first = (customer?.first_name || '').trim()
+  const fam = (orderRow?.primary_lastname || '').trim()
+  const ord = orderRow?.order_number ? ` (${orderRow.order_number})` : ''
+  const cem = orderRow?.cemetery?.name ? ` en ${orderRow.cemetery.name}` : ''
+  const subject = fam ? `El monumento de la familia ${fam} está terminado` : 'Su monumento está terminado'
+  const body =
+    `Hola${first ? ` ${first}` : ''},\n\n` +
+    (dropOff
+      ? `Nos complace informarle que su monumento${ord} ha sido terminado y entregado${cem}. ` +
+        `El cementerio se encargará de instalarlo a partir de ahora, según su propio calendario. `
+      : `Nos complace informarle que su monumento${ord} ha sido terminado e instalado${cem}. `) +
+    `Adjuntamos una foto del trabajo terminado para que pueda verlo de inmediato.\n\n` +
+    `Ha sido un placer servirle, y le agradecemos sinceramente que nos haya confiado ` +
+    `algo tan significativo. Fue un honor para nosotros poder bendecirle. Si quedó ` +
+    `satisfecho con nuestro servicio, le agradeceríamos que nos dejara una buena ` +
+    `reseña en Google, Yelp o Facebook.\n\n` +
+    `Que Dios le bendiga,\n\n` +
+    `Denise y el equipo de Shevchenko\n` +
+    `Shevchenko Monuments LLC.\n` +
+    `732-442-1286\n` +
+    `www.shevchenkomonuments.com\n` +
+    `329 Florida Grove Road\n` +
+    `Perth Amboy, NJ 08861`
+  return { subject, body }
+}
+
+export function buildCompletionEmailDraft(orderRow, customer, { dropOff = false, lang = 'en' } = {}) {
+  if (lang === 'es') return _completionEmailDraftEs(orderRow, customer, dropOff)
   const first = (customer?.first_name || '').trim() || 'there'
   const fam = orderRow?.primary_lastname ? ` ${orderRow.primary_lastname}` : ''
   const ord = orderRow?.order_number ? ` (${orderRow.order_number})` : ''

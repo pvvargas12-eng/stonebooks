@@ -67,7 +67,11 @@ export default function CheckJobModal({ order = null, onClose, onSaved }) {
 
   const save = async () => {
     setErr(null)
+    // Paul 2026-12-08: "check jobs must be attached to an order and should
+    // have notes for what you need."
+    if (!order?.id) { setErr('A check job must be attached to an order or lead. Open it from that order.'); return }
     if (!assignee) { setErr('Pick who goes out to check it.'); return }
+    if (!notes.trim()) { setErr('Write what needs to be checked.'); return }
     const cemName = cemetery.trim()
     setBusy(true)
     const actor = await getCurrentStaffName().catch(() => null)
@@ -98,6 +102,11 @@ export default function CheckJobModal({ order = null, onClose, onSaved }) {
             Someone drives out and inspects before we quote the repair.
             {order?.label ? <> Linked to <strong>{order.label}</strong>.</> : null}
           </p>
+          {!order?.id && (
+            <p className="cj-sub" style={{ color: '#b3261e', fontWeight: 600 }}>
+              No order or lead is attached. Close this and add the check job from the order or lead it belongs to.
+            </p>
+          )}
         </div>
 
         <div className="cj-body">
@@ -139,9 +148,9 @@ export default function CheckJobModal({ order = null, onClose, onSaved }) {
           </div>
 
           <label className="cj-field">
-            <span className="cj-label">Notes</span>
+            <span className="cj-label">What you need checked <em className="cj-req">*</em></span>
             <textarea className="cj-input cj-textarea" rows={3} value={notes}
-              placeholder="What the family says is wrong — cracked base, leaning stone, section/grave if known…"
+              placeholder="What to look at and bring back — cracked base, leaning stone, measurements, photos, section/grave if known…"
               onChange={e => setNotes(e.target.value)} />
           </label>
 
@@ -166,7 +175,8 @@ export default function CheckJobModal({ order = null, onClose, onSaved }) {
 
         <div className="cj-actions">
           <button type="button" className="cj-btn" onClick={onClose} disabled={busy}>Cancel</button>
-          <button type="button" className="cj-btn cj-btn-primary" onClick={save} disabled={busy || !assignee}>
+          <button type="button" className="cj-btn cj-btn-primary" onClick={save} disabled={busy || !assignee || !notes.trim() || !order?.id}
+            title={!order?.id ? 'Attach an order or lead first' : !assignee ? 'Pick who checks it' : !notes.trim() ? 'Write what needs to be checked' : undefined}>
             {busy ? 'Saving…' : 'Add check job'}
           </button>
         </div>
