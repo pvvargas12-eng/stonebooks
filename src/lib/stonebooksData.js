@@ -13289,6 +13289,9 @@ export function designStateFor(order, job, currentProofsByJob) {
   // they never need a layout, and being older than proof_versions they'd otherwise
   // read as 'due'. Dropping these (and the signed_at fallback) kills the inflation.
   if (!DESIGN_ACTIVE_STATUSES.has(order.status)) return null
+  // Work that is physically finished needs no layout, whatever the order
+  // status says (paid_in_full used to MEAN finished; it no longer does).
+  if (DESIGN_WORK_FINISHED.some(k => _msDone(job, k))) return null
   const types = order.service_types || []
   if (!types.some(t => LAYOUT_SERVICE_TYPES.has(t))) return null
   const proof = currentProofsByJob ? currentProofsByJob.get(job.id) : null
@@ -13326,13 +13329,21 @@ export async function listFloorDesignDoneJobIds() {
 }
 
 // Active design-phase order statuses — the ONLY statuses this hub classifies.
-const DESIGN_ACTIVE_STATUSES = new Set(['contracted', 'in_production'])
+// paid_in_full joined 2026-12-08: since PAID-TO-THE-CENT (10-27) an order
+// flips to paid_in_full the moment its money is in, and inscriptions are paid
+// in full BEFORE work starts — so 28 inscriptions and 4 new stones with no
+// layout, plus 13 layouts waiting on approval, had dropped out of the hub.
+// Finished work is kept out by DESIGN_WORK_FINISHED (and closed jobs never
+// reach here).
+const DESIGN_ACTIVE_STATUSES = new Set(['contracted', 'in_production', 'paid_in_full'])
+const DESIGN_WORK_FINISHED = ['installed', 'door_installed', 'work_completed', 'inscription_completed']
 // Milestones whose completion means the design is already done — used to keep a
 // no-current-proof legacy order out of 'due'. proof_approved is primary; the
 // downstream stage keys (stencil/blast/production) can only happen after a layout.
 // bronze_proof_approved is the BRONZE vocabulary's approved key (Vargas bug,
 // 2026-08-04) — without it a bronze job was stuck at 'due' forever.
-const DESIGN_DONE_MILESTONES = ['proof_approved', 'bronze_proof_approved', 'stencil_created', 'stencil_cut', 'sandblast', 'production_started', 'production_completed']
+// bronze_ordered / bronze_received: a bronze is only ordered off an approved layout.
+const DESIGN_DONE_MILESTONES = ['proof_approved', 'bronze_proof_approved', 'stencil_created', 'stencil_cut', 'sandblast', 'production_started', 'production_completed', 'bronze_ordered', 'bronze_received']
 
 // PRE-CONTRACT sibling for the "Estimate layouts" tab: same 3 layout-bearing
 // types, but the order is still an estimate/lead (status draft/scoping/quoted and

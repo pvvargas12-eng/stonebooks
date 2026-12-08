@@ -197,9 +197,11 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
   // Tile counts — derived from the SAME rows (never items.length).
   const counts = useMemo(() => {
     const c = { due: 0, revision: 0, ready: 0, need_approval: 0, approved: 0 }
-    for (const r of layoutRows) c[r.state]++
+    // The tiles follow the type chip (New stone / Bronze / Inscription) — they
+    // used to show the all-types totals over a filtered list.
+    for (const r of layoutRows) if (typeMatch(r.order)) c[r.state]++
     return c
-  }, [layoutRows])
+  }, [layoutRows, typeMatch])
 
   // Approval-link pulse per order (sent / viewed / approved / changes
   // requested) — the loop status Paul couldn't see from the hub. Latest link
@@ -429,7 +431,7 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
     if (nowMs == null) return { notSent, expired }
     const daysSince = (iso) => { const t = Date.parse(iso || ''); return Number.isNaN(t) ? null : Math.max(0, Math.floor((nowMs + 86400000 - t) / 86400000)) }
     for (const r of layoutRows) {
-      if ((r.state !== 'ready' && r.state !== 'need_approval') || !r.order?.id) continue
+      if ((r.state !== 'ready' && r.state !== 'need_approval') || !r.order?.id || !typeMatch(r.order)) continue
       const l = approvalByOrder[r.order.id] || null
       const s = l ? (l.displayStatus || l.status) : null
       const proof = currentProofsByJob?.get(r.job.id) || null
@@ -447,7 +449,7 @@ export default function DesignHubHome({ jobs = [], orders = [], currentProofsByJ
     }
     const byDays = (a, b) => (b.days ?? -1) - (a.days ?? -1)
     return { notSent: notSent.sort(byDays), expired: expired.sort(byDays) }
-  }, [layoutRows, approvalByOrder, currentProofsByJob, nowMs])
+  }, [layoutRows, approvalByOrder, currentProofsByJob, nowMs, typeMatch])
   const [trackAll, setTrackAll] = useState(false)
   const expiresIn = (l) => {
     if (!l?.expires_at || nowMs == null) return null
