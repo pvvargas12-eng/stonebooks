@@ -100,7 +100,7 @@ export default function OwnerReviewView({ bundle, now, user, preload = null }) {
     const keys = lastMonths(now, 12)
     const rows = new Map(keys.map(k => [k, {
       key: k, label: monthLabel(k), short: monthLabel(k, { short: true }).replace(' 20', ' ’'),
-      cashIn: 0, cashN: 0, cashOut: 0, outN: 0, fixed: 0, net: 0, signedUsd: 0, signedN: 0, buckets: new Map(),
+      cashIn: 0, cashN: 0, paidCash: 0, paidCashN: 0, cashOut: 0, outN: 0, fixed: 0, net: 0, signedUsd: 0, signedN: 0, buckets: new Map(),
     }]))
     for (const e of expenses) {
       const amt = Number(e.amount)
@@ -119,7 +119,11 @@ export default function OwnerReviewView({ bundle, now, user, preload = null }) {
       for (const p of rowNonVoidedPayments(o)) {
         const day = paymentDay(p); const amt = Number(p.amount) || 0
         if (!day || amt <= 0) continue
-        const r = rows.get(day.slice(0, 7)); if (r) { r.cashIn += amt; r.cashN++ }
+        const r = rows.get(day.slice(0, 7)); if (r) {
+          r.cashIn += amt; r.cashN++
+          // Physical cash = the payment type the office picked on the order.
+          if (String(p.method || '').toLowerCase() === 'cash') { r.paidCash += amt; r.paidCashN++ }
+        }
       }
     }
     const list = [...rows.values()]
@@ -199,7 +203,7 @@ export default function OwnerReviewView({ bundle, now, user, preload = null }) {
         <div className="orv-sec-head">
           <div>
             <h2 className="orv-h2">Growth, month by month</h2>
-            <div className="orv-sub">Cash in = every payment a family made (deposits and balances). Cash out = every line in the Accounting book, filed or still in the inbox. Fixed = payroll, loans, insurance, taxes, utilities, software. Change is against the month before.</div>
+            <div className="orv-sub">Cash in = every payment a family made (deposits and balances), by any method. Paid in cash = the part of it paid in physical cash (payments marked Cash on the order). Cash out = every line in the Accounting book, filed or still in the inbox. Fixed = payroll, loans, insurance, taxes, utilities, software. Change is against the month before.</div>
           </div>
         </div>
         <div className="orv-tiles">
@@ -207,6 +211,7 @@ export default function OwnerReviewView({ bundle, now, user, preload = null }) {
           <div className="orv-tile"><div className="orv-tile-k">Avg cash out, last 3 full months</div><div className="orv-tile-v out">{fmtUSD(avg(m => m.cashOut))}</div></div>
           <div className="orv-tile"><div className="orv-tile-k">Avg fixed nut, last 3 full months</div><div className="orv-tile-v">{fmtUSD(avg(m => m.fixed))}</div><div className="orv-tile-s">{avg(m => m.cashIn) > 0 ? `${Math.round(avg(m => m.fixed) / avg(m => m.cashIn) * 100)}% of cash in` : '—'}</div></div>
           <div className="orv-tile"><div className="orv-tile-k">Avg net, last 3 full months</div><div className={`orv-tile-v ${avg(m => m.net) < 0 ? 'out' : 'in'}`}>{fmtUSD(avg(m => m.net))}</div></div>
+          <div className="orv-tile"><div className="orv-tile-k">Avg paid in cash (physical cash), last 3 full months</div><div className="orv-tile-v">{fmtUSD(avg(m => m.paidCash))}</div><div className="orv-tile-s">{avg(m => m.cashIn) > 0 ? `${Math.round(avg(m => m.paidCash) / avg(m => m.cashIn) * 100)}% of cash in · ` : ''}payments marked Cash on the order</div></div>
         </div>
         <GrowthChart months={months} />
         <div className="orv-tablewrap">
@@ -217,6 +222,7 @@ export default function OwnerReviewView({ bundle, now, user, preload = null }) {
                 <th className="r">Cash in</th><th className="r">vs prev</th>
                 <th className="r">Cash out</th><th className="r">vs prev</th>
                 <th className="r">Net</th>
+                <th className="r">Paid in cash</th>
                 <th className="r">Fixed nut</th><th className="r">Fixed / in</th>
                 <th className="r">Sales signed</th><th className="r">vs prev</th>
               </tr>
@@ -232,6 +238,7 @@ export default function OwnerReviewView({ bundle, now, user, preload = null }) {
                     <td className="r out">{fmtUSD(m.cashOut)}<span className="orv-n">{m.outN}</span></td>
                     <td className="r"><Delta value={m.dOut} goodWhenUp={false} /></td>
                     <td className={`r net ${m.net < 0 ? 'neg' : 'pos'}`}>{fmtUSD(m.net)}</td>
+                    <td className="r">{fmtUSD(m.paidCash)}<span className="orv-n">{m.paidCashN}</span></td>
                     <td className="r">{fmtUSD(m.fixed)}</td>
                     <td className="r">{m.cashIn > 0 ? `${Math.round(m.fixed / m.cashIn * 100)}%` : '—'}</td>
                     <td className="r">{fmtUSD(m.signedUsd)}<span className="orv-n">{m.signedN}</span></td>
@@ -239,7 +246,7 @@ export default function OwnerReviewView({ bundle, now, user, preload = null }) {
                   </tr>,
                   open && (
                     <tr key={`${m.key}-d`} className="orv-drill">
-                      <td colSpan={10}>
+                      <td colSpan={11}>
                         <div className="orv-drill-h">Where {m.label}’s money went</div>
                         {m.topBuckets.length === 0 ? <div className="orv-empty">No expense lines for this month yet. Upload the statements in Accounting › Statements & documents and run the monthly load.</div> : (
                           <div className="orv-buckets">
