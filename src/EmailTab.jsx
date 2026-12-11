@@ -345,7 +345,7 @@ export default function EmailTab() {
       followup: `Hi ${first},\n\nJust following up on the estimate we put together for you${ord}. We'd be glad to help you move forward whenever you're ready, and we're happy to answer questions or make adjustments.\n\nPlease let us know how you'd like to proceed.`,
       // ONE closeout letter everywhere (Paul 2026-10-27) — the completion email
       // with the review links; sends through completionEmailHtml (see send()).
-      closeout: buildCompletionEmailDraft({ order_number: task.orderNumber }, { first_name: first }).body,
+      closeout: buildCompletionEmailDraft({ order_number: task.orderNumber, service_types: task.serviceTypes }, { first_name: first }).body,
       deposit: `Hi ${first},\n\nThank you for choosing Shevchenko Monuments for your order${ord}. To begin work, we ask for ${task.payInFull ? `payment in full of ${fmtUSD(task.amount || 0)}` : `a 50% deposit of ${fmtUSD((task.amount || 0) / 2)}`}. You can send it by check or Zelle to shevcoteam@gmail.com and we'll get started right away.\n\nPlease let us know if you have any questions.`,
       permit: `Hi ${first},\n\nGood news — the cemetery permit for your order${ord} has been approved, so we're clear to move forward with the work. We'll keep you posted as we progress.\n\nPlease reach out anytime with questions.`,
       layout: `Hi ${first},\n\nYour monument layout is ready for your review${ord} — the layout approval sheet is attached with the design and specs. Please look over the lettering, dates, and design and let us know if everything looks right or if you'd like any changes. Once you approve, we'll move into production.`,
@@ -356,7 +356,7 @@ export default function EmailTab() {
       photo: `Hi ${first},\n\nYour memorial${ord} is complete, and we've attached a photo so you can see the finished work. We hope it brings you and your family comfort.\n\nA balance of ${fmtUSD(task.amount)} remains on the order — whenever it's convenient, you can send payment by check or Zelle to shevcoteam@gmail.com. Please reach out with any questions.`,
     }
     const body = bodies[task.type] || bodies.followup
-    const subject = task.type === 'closeout' ? buildCompletionEmailDraft({ order_number: task.orderNumber }, { first_name: first }).subject : task.subject
+    const subject = task.type === 'closeout' ? buildCompletionEmailDraft({ order_number: task.orderNumber, service_types: task.serviceTypes }, { first_name: first }).subject : task.subject
     const willAttach = task.type === 'layout' ? !!(task.orderId || task.fileUrl) : !!task.fileUrl
     setComposer({ to: task.email || '', subject, body, mode: task.type, customerId: task.customerId || null, attachments: [], attaching: willAttach, busy: false, error: null, sent: false })
     // Drop-off closeouts (the cemetery installs it) read differently — the
@@ -364,7 +364,7 @@ export default function EmailTab() {
     if (task.type === 'closeout' && task.orderId) {
       getDropOffDefaultForOrder(task.orderId).then(d => {
         if (!d) return
-        const alt = buildCompletionEmailDraft({ order_number: task.orderNumber }, { first_name: first }, { dropOff: true }).body
+        const alt = buildCompletionEmailDraft({ order_number: task.orderNumber, service_types: task.serviceTypes }, { first_name: first }, { dropOff: true }).body
         setComposer(c => (c && c.mode === 'closeout' && c.body === body) ? { ...c, body: alt } : c)
       }).catch(() => {})
     }

@@ -12,6 +12,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import { fmtUSD, getCemeteryPricingForOrder, getDoorPrice, getProductionComponents } from '../lib/stonebooksData'
 import DoorOrderLines from './DoorOrderLines'
+import MyDoors from './MyDoors'
 import { doorLinesFrom } from '../lib/jobComponents'
 
 // Same lifecycle labels as the desktop CO_STATUS map (legacy 'paid' reads as
@@ -73,6 +74,7 @@ export default function CemOrdersScreen({ who, undo, onOpenJob, onBack }) {
         <div className="fl-greet-sub">Door work, by order</div>
       </div>
 
+      {comps != null && <MyDoors comps={comps} who={who} undo={undo} onChanged={loadComps} />}
       {comps != null && doorLinesFrom(comps).length > 0 && (
         <DoorOrderLines comps={comps} who={who} undo={undo} onChanged={loadComps} />
       )}

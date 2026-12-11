@@ -14,7 +14,6 @@ import {
   getJobsForCemeteryOrder,
   getCemeteryPricingForOrder,
   getDoorPrice,
-  getCemeteryPacketSignedUrl,
   getFinancialRecords,
   recordPayment, updateFinancialRecord, voidFinancialRecord,
   setCemeteryOrderQuoteStatus, appendQuoteEvent, getCurrentStaffName,
@@ -33,6 +32,7 @@ import JobPnLPanel from './JobPnLPanel'
 import JobDimensionsPanel from './JobDimensionsPanel'
 import QuoteStatusBlock from './components/QuoteStatusBlock'
 import CemeteryInvoiceModal from './components/CemeteryInvoiceModal'
+import CemeteryPacketsModal from './components/CemeteryPacketsModal'
 
 // Production lifecycle (NOT payment — payment is computed separately).
 const CO_STATUS = {
@@ -71,6 +71,7 @@ export default function CemeteryOrderDetail({ orderId, onBack, onOpenJob, onResu
   const [payRowBusy, setPayRowBusy] = useState(null)
   const [payRowErr, setPayRowErr] = useState(null)
   const [invoiceOpen, setInvoiceOpen] = useState(false)      // CEM-INVOICE preview
+  const [packetsOpen, setPacketsOpen] = useState(false)      // CEM-REWORK: upload + view packets
 
   const reload = useCallback(async () => {
     const [o, js, pays, comps] = await Promise.all([
@@ -142,10 +143,6 @@ export default function CemeteryOrderDetail({ orderId, onBack, onOpenJob, onResu
   }
   const orderExtras = (Array.isArray(order.extra_charges) ? order.extra_charges : []).filter(x => x?.label || Number(x?.price))
 
-  const downloadPacket = async () => {
-    const url = await getCemeteryPacketSignedUrl(order.packet_storage_path)
-    if (url) window.open(url, '_blank', 'noopener')
-  }
 
   const sendCemQuote = async () => {
     const r = await setCemeteryOrderQuoteStatus(order.id, 'pending_review')
@@ -227,7 +224,7 @@ export default function CemeteryOrderDetail({ orderId, onBack, onOpenJob, onResu
       {/* PO summary header */}
       <div className="cod-head">
         <div>
-          <div className="sb-page-eyebrow">Cemetery order</div>
+          <div className="sb-page-eyebrow">Cemetery order · PO number</div>
           <h1 className="sb-page-title sb-mono">{order.order_number || 'DRAFT'}</h1>
           <div className="cod-sub">{order.cemetery_name}</div>
         </div>
@@ -247,6 +244,9 @@ export default function CemeteryOrderDetail({ orderId, onBack, onOpenJob, onResu
         <span>Created {fmtDate(order.created_at)}</span>
         {order.submitted_at && <span>· Submitted {fmtDate(order.submitted_at)}</span>}
         <span>· Updated {fmtRelative(order.updated_at)}</span>
+        {!isDraftOrder && !isCancelled && (order.invoiced_at
+          ? <span style={{ color: '#2d7a4f', fontWeight: 600, overflowWrap: 'anywhere' }}>· Sent to the cemetery {fmtDate(order.invoiced_at)}{order.invoiced_to && order.invoiced_to !== 'sent by hand' ? ` to ${order.invoiced_to}` : order.invoiced_to ? ' by hand' : ''}</span>
+          : <span style={{ color: '#b54040', fontWeight: 600 }}>· Not sent to the cemetery yet</span>)}
         {(order.tax_applied || order.cc_fee_applied) && (
           <span>· {[order.tax_applied ? 'NJ tax' : null, order.cc_fee_applied ? 'CC fee' : null].filter(Boolean).join(' + ')} applied</span>
         )}
@@ -263,7 +263,7 @@ export default function CemeteryOrderDetail({ orderId, onBack, onOpenJob, onResu
         {canRecordPayment && <button className="cod-btn cod-btn-primary" onClick={openPay}>Record payment</button>}
         {!isDraftOrder && <button className="cod-btn cod-btn-gold" onClick={() => setInvoiceOpen(true)}>Invoice</button>}
         <button className="cod-btn" onClick={() => window.print()}>Print PO</button>
-        {order.packet_storage_path && <button className="cod-btn" onClick={downloadPacket}>Packet</button>}
+        <button className="cod-btn" onClick={() => setPacketsOpen(true)}>Packets</button>
       </div>
 
       {/* Doors */}
@@ -484,6 +484,8 @@ export default function CemeteryOrderDetail({ orderId, onBack, onOpenJob, onResu
         <CemeteryInvoiceModal orderId={order.id} onClose={() => { setInvoiceOpen(false); reload() }} onAdjustPricing={() => { setInvoiceOpen(false); onEdit('pricing') }} />
       )}
 
+      {packetsOpen && <CemeteryPacketsModal order={order} onClose={() => setPacketsOpen(false)} onChanged={reload} />}
+
       {/* print-only PO */}
       <div className="cod-print">
         <div className="cod-ppo-lh">
@@ -493,7 +495,7 @@ export default function CemeteryOrderDetail({ orderId, onBack, onOpenJob, onResu
             <div className="cod-ppo-addr">329 S Florida Grove Rd · Perth Amboy, NJ 08861<br />732-442-1286 · shevcoteam@gmail.com</div>
           </div>
           <div className="cod-ppo-poblock">
-            <div className="cod-ppo-potitle">Invoice</div>
+            <div className="cod-ppo-potitle">Invoice · PO Number</div>
             <div className="cod-ppo-ponum sb-mono">{order.order_number || 'DRAFT'}</div>
             <div className="cod-ppo-podate">{fmtDate(order.submitted_at || order.created_at)}</div>
           </div>

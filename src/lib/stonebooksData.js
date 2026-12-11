@@ -547,7 +547,7 @@ export function classifyAttachment({ filename, contentType } = {}) {
 // every closeout he sends must show in the Email Command Center, and a reply
 // to one must stand out.
 // The Spanish letter's subject ("... monumento ... está terminado") counts too.
-const _isCloseoutSubject = (s) => /memorial is complete|monumento.*terminado/i.test(String(s || ''))
+const _isCloseoutSubject = (s) => /(memorial|inscription) is complete|monumento.*terminad[oa]|inscripci.n.*terminada/i.test(String(s || ''))
 
 export async function getEmailThreadsWorkspace({ limit = 3000 } = {}) {
   // body_text deliberately NOT selected — full bodies for 3000 messages were
@@ -663,12 +663,13 @@ export async function getCloseoutReplyCount() {
     .eq('direction', 'outbound').is('hidden_at', null).not('customer_id', 'is', null)
     .ilike('subject', pattern)
     .order('created_at', { ascending: false }).limit(500)
-  const [{ data: outsEn, error }, { data: outsEs }] = await Promise.all([
-    closeouts('%memorial is complete%'), closeouts('%monumento%terminado%'),
+  const [{ data: outsEn, error }, { data: outsEs }, { data: outsIn }, { data: outsEsA }] = await Promise.all([
+    closeouts('%memorial is complete%'), closeouts('%monumento%terminad%'),
+    closeouts('%inscription is complete%'), closeouts('%inscripci%terminada%'),
   ])
   if (error) { console.warn('[email] closeout count:', error.message); return 0 }
   const sentBy = new Map()
-  for (const r of [...(outsEn || []), ...(outsEs || [])]) {
+  for (const r of [...(outsEn || []), ...(outsEs || []), ...(outsIn || []), ...(outsEsA || [])]) {
     const at = Date.parse(r.sent_at || r.created_at) || 0
     if (!sentBy.has(r.customer_id) || at > sentBy.get(r.customer_id)) sentBy.set(r.customer_id, at)
   }
@@ -803,7 +804,7 @@ export async function getEmailTasks() {
     }
     if (o.status === 'installed' && rowBalanceDue(o) <= 0) {
       tasks.push({
-        key: `close-${o.id}`, type: 'closeout', label: 'Ready to close out',
+        key: `close-${o.id}`, type: 'closeout', label: 'Ready to close out', serviceTypes: o.service_types || [],
         orderId: o.id, orderNumber: o.order_number, customerId: o.customer_id, name, email,
         reason: 'Installed and paid in full — send a thank-you',
         subject: `Thank you — Order ${o.order_number || ''}`.trim(),
@@ -1412,6 +1413,7 @@ export async function uploadCompletionPhoto(orderId, file) {
     .upload(path, file, { upsert: false, contentType: file.type || undefined })
   if (error) return { ok: false, error: error.message }
   const { data } = supabase.storage.from('orders-attachments-public').getPublicUrl(path)
+  _closeoutOnServicePhoto(orderId).catch(e => console.warn('[closeout] photo:', e?.message))
   return { ok: true, url: data.publicUrl, path, name: safe }
 }
 
@@ -4456,11 +4458,27 @@ export async function ensureCloseoutTask(orderId, familyLabel = null, orderNumbe
 // the boards, the field Finish flow — lands here and mints the Admin closeout
 // task. ensureCloseoutTask dedups, so the surfaces that already call it
 // directly (CompleteScreen, InstallBoard) stay harmless double-callers.
-const WORK_COMPLETE_KEYS = ['installed', 'door_installed', 'work_completed']
-async function _closeoutOnWorkComplete(jobId) {
-  const { data: j } = await supabase.from('jobs').select('id, order_id').eq('id', jobId).maybeSingle()
+// 2026-12-11 (Paul: "when inscriptions are marked completed, either in
+// Stonebooks or the app, or when the completion photo is in, it goes to
+// closeout ... same thing for acid washes"): the inscription template's own
+// key is inscription_completed (182 of 194 inscription jobs carry it and no
+// work_completed), so it never reached this chokepoint. The photo keys count
+// for service jobs only: a stone's photo arrives with its install.
+const WORK_COMPLETE_KEYS = ['installed', 'door_installed', 'work_completed', 'inscription_completed']
+const SERVICE_PHOTO_KEYS = ['completion_photo_uploaded', 'after_photos_uploaded']
+const SERVICE_JOB_TYPES = ['inscription', 'cleaning_repair']
+async function _closeoutOnWorkComplete(jobId, { serviceOnly = false } = {}) {
+  const { data: j } = await supabase.from('jobs').select('id, order_id, job_type').eq('id', jobId).maybeSingle()
   if (!j?.order_id) return
+  if (serviceOnly && !SERVICE_JOB_TYPES.includes(j.job_type)) return
   await ensureCloseoutTask(j.order_id)
+}
+// A completion photo landing on an inscription / acid wash / repair order IS
+// the signal that the work is finished (uploadCompletionPhoto calls this).
+async function _closeoutOnServicePhoto(orderId) {
+  const { data: o } = await supabase.from('orders').select('id, service_types').eq('id', orderId).maybeSingle()
+  if (!o || !isServiceOnlyOrder(o)) return
+  await ensureCloseoutTask(orderId)
 }
 
 // The completion email draft — auto-written from the order's real data (the
@@ -4517,19 +4535,61 @@ export async function getDropOffDefaultForOrder(orderId) {
 // drop-off branch, usted form; the review words stay Google / Yelp / Facebook
 // so completionEmailHtml still links them. The subject must keep matching
 // _isCloseoutSubject ("monumento ... terminado").
-function _completionEmailDraftEs(orderRow, customer, dropOff) {
+// WHAT THE LETTER IS ABOUT (Paul 2026-12-11: "make sure the email says your
+// inscription, not new stone ... same thing for acid washes"). A stone or a
+// bronze on the order wins; otherwise the service names the work.
+export function closeoutKindOf(orderRow) {
+  const st = Array.isArray(orderRow?.service_types) ? orderRow.service_types.map(x => String(x).toUpperCase()) : []
+  if (st.some(x => ['NEW_STONE', 'BRONZE', 'BRONZE_MARKER', 'CIVIC_MEMORIAL', 'MAUSOLEUM'].includes(x))) return 'memorial'
+  if (st.includes('INSCRIPTION')) return 'inscription'
+  if (st.includes('ACID_WASH')) return 'acid_wash'
+  if (st.includes('REPAIR')) return 'repair'
+  return 'memorial'
+}
+export const isServiceOnlyOrder = (orderRow) => closeoutKindOf(orderRow) !== 'memorial'
+
+// The photo sentence is in the letter ONLY when a photo rides along (Paul
+// 2026-12-11: "only say photo is attached if the photo is attached").
+const PHOTO_LINES = {
+  en: ['A photo of the finished work is attached so you can see it right away.', 'Photos of the finished work are attached so you can see it right away.'],
+  es: ['Adjuntamos una foto del trabajo terminado para que pueda verlo de inmediato.', 'Adjuntamos fotos del trabajo terminado para que pueda verlo de inmediato.'],
+}
+const _photoLine = (lang, n) => (n > 0 ? PHOTO_LINES[lang === 'es' ? 'es' : 'en'][n > 1 ? 1 : 0] : '')
+// Re-fit a letter (hand-edited or not) to the number of photos attached now:
+// every known photo sentence comes out, and the right one goes back at the
+// end of the first paragraph after the greeting when there is a photo.
+export function syncCompletionPhotoLine(body, photoCount, lang = 'en') {
+  let t = String(body || '')
+  for (const l of [...PHOTO_LINES.en, ...PHOTO_LINES.es]) t = t.split(' ' + l).join('').split(l + ' ').join('').split(l).join('')
+  const line = _photoLine(lang, Number(photoCount) || 0)
+  if (!line) return t
+  const parts = t.split('\n\n')
+  if (parts.length < 2) return t ? t + ' ' + line : line
+  parts[1] = (parts[1].trim() + ' ' + line).trim()
+  return parts.join('\n\n')
+}
+
+function _completionEmailDraftEs(orderRow, customer, dropOff, photoCount) {
   const first = (customer?.first_name || '').trim()
   const fam = (orderRow?.primary_lastname || '').trim()
   const ord = orderRow?.order_number ? ` (${orderRow.order_number})` : ''
   const cem = orderRow?.cemetery?.name ? ` en ${orderRow.cemetery.name}` : ''
-  const subject = fam ? `El monumento de la familia ${fam} está terminado` : 'Su monumento está terminado'
+  const kind = closeoutKindOf(orderRow)
+  const subject = kind === 'inscription' ? (fam ? `La inscripción de la familia ${fam} está terminada` : 'Su inscripción está terminada')
+    : kind === 'acid_wash' ? (fam ? `La limpieza del monumento de la familia ${fam} está terminada` : 'La limpieza de su monumento está terminada')
+    : kind === 'repair' ? (fam ? `La reparación del monumento de la familia ${fam} está terminada` : 'La reparación de su monumento está terminada')
+    : (fam ? `El monumento de la familia ${fam} está terminado` : 'Su monumento está terminado')
+  const what = kind === 'inscription' ? `Nos complace informarle que su inscripción${ord} ha sido terminada${cem}.`
+    : kind === 'acid_wash' ? `Nos complace informarle que la limpieza de su monumento${ord} ha sido terminada${cem}.`
+    : kind === 'repair' ? `Nos complace informarle que la reparación de su monumento${ord} ha sido terminada${cem}.`
+    : dropOff
+      ? `Nos complace informarle que su monumento${ord} ha sido terminado y entregado${cem}. ` +
+        `El cementerio se encargará de instalarlo a partir de ahora, según su propio calendario.`
+      : `Nos complace informarle que su monumento${ord} ha sido terminado e instalado${cem}.`
+  const photo = _photoLine('es', photoCount)
   const body =
     `Hola${first ? ` ${first}` : ''},\n\n` +
-    (dropOff
-      ? `Nos complace informarle que su monumento${ord} ha sido terminado y entregado${cem}. ` +
-        `El cementerio se encargará de instalarlo a partir de ahora, según su propio calendario. `
-      : `Nos complace informarle que su monumento${ord} ha sido terminado e instalado${cem}. `) +
-    `Adjuntamos una foto del trabajo terminado para que pueda verlo de inmediato.\n\n` +
+    what + (photo ? ' ' + photo : '') + `\n\n` +
     `Ha sido un placer servirle, y le agradecemos sinceramente que nos haya confiado ` +
     `algo tan significativo. Fue un honor para nosotros poder bendecirle. Si quedó ` +
     `satisfecho con nuestro servicio, le agradeceríamos que nos dejara una buena ` +
@@ -4544,23 +4604,36 @@ function _completionEmailDraftEs(orderRow, customer, dropOff) {
   return { subject, body }
 }
 
-export function buildCompletionEmailDraft(orderRow, customer, { dropOff = false, lang = 'en' } = {}) {
-  if (lang === 'es') return _completionEmailDraftEs(orderRow, customer, dropOff)
+// photoCount = how many photos will be attached (0 or missing = the letter
+// does not mention a photo). The work named comes from closeoutKindOf.
+export function buildCompletionEmailDraft(orderRow, customer, { dropOff = false, lang = 'en', photoCount = 0 } = {}) {
+  const nPhotos = Number(photoCount) || 0
+  if (lang === 'es') return _completionEmailDraftEs(orderRow, customer, dropOff, nPhotos)
   const first = (customer?.first_name || '').trim() || 'there'
   const fam = orderRow?.primary_lastname ? ` ${orderRow.primary_lastname}` : ''
   const ord = orderRow?.order_number ? ` (${orderRow.order_number})` : ''
   const cem = orderRow?.cemetery?.name ? ` at ${orderRow.cemetery.name}` : ''
-  const subject = `Your${fam ? fam + ' family' : ''} memorial is complete`
+  const kind = closeoutKindOf(orderRow)
+  const famWords = fam ? fam + ' family' : ''
+  // Every subject must keep matching _isCloseoutSubject.
+  const subject = kind === 'inscription' ? `Your${famWords} inscription is complete`
+    : kind === 'acid_wash' ? `The acid wash of your${famWords} memorial is complete`
+    : kind === 'repair' ? `The repair of your${famWords} memorial is complete`
+    : `Your${famWords} memorial is complete`
+  const what = kind === 'inscription' ? `We're glad to share that your inscription${ord} has been completed${cem}.`
+    : kind === 'acid_wash' ? `We're glad to share that the acid wash of your memorial${ord} has been completed${cem}.`
+    : kind === 'repair' ? `We're glad to share that the repair of your memorial${ord} has been completed${cem}.`
+    : dropOff
+      ? `We're glad to share that your memorial${ord} has been completed and dropped off${cem}. ` +
+        `The cemetery will be installing it from here, on their own schedule.`
+      : `We're glad to share that your memorial${ord} has been completed and set${cem}.`
+  const photo = _photoLine('en', nPhotos)
   // Closing + signature are Paul's words verbatim (2026-07-31) — the review
   // words become links in the HTML part; includeSignature is OFF on this send
   // so the mailbox signature never stacks under this one.
   const body =
     `Hi ${first},\n\n` +
-    (dropOff
-      ? `We're glad to share that your memorial${ord} has been completed and dropped off${cem}. ` +
-        `The cemetery will be installing it from here, on their own schedule. `
-      : `We're glad to share that your memorial${ord} has been completed and set${cem}. `) +
-    `A photo of the finished work is attached so you can see it right away.\n\n` +
+    what + (photo ? ' ' + photo : '') + `\n\n` +
     `It has been a pleasure serving you, and we truly appreciate you trusting us ` +
     `with something so meaningful. It was an honor for us to bless you. If you were ` +
     `pleased with our service, please consider giving us a good review on either ` +
@@ -7447,6 +7520,57 @@ export async function getCemeteryPacketSignedUrl(path, expiresIn = 300) {
   return data?.signedUrl || null
 }
 
+// ── CEM-REWORK (2026-12-11) ──────────────────────────────────────────────────
+// Every packet on an order = the files in its storage folder (no column). The
+// legacy single packet_storage_path is included when the folder list misses it.
+export async function listCemeteryPackets(orderId, legacyPath = null) {
+  if (!orderId) return []
+  const folder = `cemetery_orders/${orderId}`
+  const { data, error } = await supabase.storage.from('cemetery_packets').list(folder, { limit: 100, sortBy: { column: 'created_at', order: 'desc' } })
+  if (error) console.warn('[cemetery] packets list:', error.message)
+  const out = (data || []).filter(f => f?.name && f.id).map(f => ({
+    name: f.name, path: `${folder}/${f.name}`, size: Number(f.metadata?.size) || 0,
+    type: f.metadata?.mimetype || '', uploadedAt: f.created_at || null,
+  }))
+  if (legacyPath && !out.some(f => f.path === legacyPath)) out.push({ name: legacyPath.split('/').pop(), path: legacyPath, size: 0, type: '', uploadedAt: null })
+  return out
+}
+
+// The doors' production pieces for a list of cemetery orders (one row a door).
+export async function getDoorComponentsByCemeteryOrder(ids = []) {
+  const list = [...new Set((ids || []).filter(Boolean))]
+  const out = []
+  for (let i = 0; i < list.length; i += 150) {
+    const { data, error } = await supabase.from('job_components')
+      .select('id, cemetery_order_id, current_phase, sort_order, qc_issue, label')
+      .eq('track', 'door').in('cemetery_order_id', list.slice(i, i + 150))
+      .order('sort_order', { ascending: true })
+    if (error) { console.warn('[doors] by order:', error.message); return out }
+    out.push(...(data || []))
+  }
+  return out
+}
+
+// The newest earlier order for the same cemetery (a submitted one when there
+// is one): the new order copies its contact, toggles and door items from it.
+export async function getLastCemeteryOrderFor(cemeteryName, excludeId = null) {
+  if (!cemeteryName) return null
+  const { data, error } = await supabase.from('cemetery_orders').select('*')
+    .eq('cemetery_name', cemeteryName).order('created_at', { ascending: false }).limit(12)
+  if (error) { console.warn('[cemetery] last order:', error.message); return null }
+  const rows = (data || []).filter(r => r.id !== excludeId && Array.isArray(r.doors) && r.doors.length)
+  return rows.find(r => r.status !== 'draft' && r.status !== 'cancelled') || rows.find(r => r.status !== 'cancelled') || null
+}
+
+// Stamp "sent to the cemetery" by hand (it went out outside Stonebooks). Same
+// stamp the invoice email writes.
+export async function markCemeteryOrderSent(id, { at = null, to = null } = {}) {
+  return updateCemeteryOrder(id, { invoiced_at: at || new Date().toISOString(), invoiced_to: to || 'sent by hand' })
+}
+export async function clearCemeteryOrderSent(id) {
+  return updateCemeteryOrder(id, { invoiced_at: null, invoiced_to: null })
+}
+
 // =============================================================================
 // FINANCIAL RECORDS — unified operational ledger (Migration J)
 // =============================================================================
@@ -9018,6 +9142,9 @@ async function _applyMilestoneUpdate(jobId, milestoneKey, patch, { actorUserId, 
   // ensureCloseoutTask, so cascades and double-writes can't stack tasks.
   if (patch.status === 'done' && WORK_COMPLETE_KEYS.includes(milestoneKey) && current.status !== 'done') {
     _closeoutOnWorkComplete(jobId).catch(e => console.warn('[closeout] auto-task:', e?.message))
+  }
+  if (patch.status === 'done' && SERVICE_PHOTO_KEYS.includes(milestoneKey) && current.status !== 'done') {
+    _closeoutOnWorkComplete(jobId, { serviceOnly: true }).catch(e => console.warn('[closeout] photo auto-task:', e?.message))
   }
 
   return { ok: true, milestone: updated, cascadeApplied }

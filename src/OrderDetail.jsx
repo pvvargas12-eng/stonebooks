@@ -1906,7 +1906,7 @@ export default function OrderDetail({ orderId, onBack, backLabel = 'Orders', onE
     // The closeout is never AI-written: it is the one completion email (the
     // review-links letter) with the photos riding along.
     if (mode === 'closeout') {
-      const d = buildCompletionEmailDraft({ ...order, cemetery: order?.cemetery || null }, order?.customer || null, { dropOff: isDropOffJob(job) })
+      const d = buildCompletionEmailDraft({ ...order, cemetery: order?.cemetery || null }, order?.customer || null, { dropOff: isDropOffJob(job), photoCount: completionPhotos.slice(0, 3).length })
       setEmailModal({
         to: order?.customer?.email || '', subject: d.subject, body: d.body, mode,
         photos: completionPhotos.slice(0, 3), busy: false, error: null, sent: false,

@@ -16,7 +16,9 @@ import ConfirmSend from './ConfirmSend'
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const splitTo = (s) => String(s || '').split(/[,;\s]+/).map(x => x.trim()).filter(Boolean)
 
-export default function CemeteryInvoiceModal({ orderId, onClose, onAdjustPricing }) {
+// openEmail: land straight on the email preview (the ConfirmSend gate) once the
+// invoice is built — the "Preview email" button on the Cemetery Orders list.
+export default function CemeteryInvoiceModal({ orderId, onClose, onAdjustPricing, openEmail = false }) {
   const [order, setOrder] = useState(null)
   const [built, setBuilt] = useState(null)      // { doc, filename, totals, balance, paid }
   const [url, setUrl] = useState(null)
@@ -26,6 +28,7 @@ export default function CemeteryInvoiceModal({ orderId, onClose, onAdjustPricing
   const [gate, setGate] = useState(false)
   const [sent, setSent] = useState(null)
   const urlRef = useRef(null)
+  const autoGate = useRef(openEmail)
 
   useEffect(() => {
     let cancelled = false
@@ -63,6 +66,11 @@ export default function CemeteryInvoiceModal({ orderId, onClose, onAdjustPricing
   const recipients = splitTo(to)
   const toValid = recipients.length > 0 && recipients.every(r => EMAIL_RE.test(r))
   const email = (order && built) ? buildCemeteryInvoiceEmail(order, built.totals, { balance: built.balance, paid: built.paid }) : null
+  useEffect(() => {
+    if (!autoGate.current || !built || !order) return
+    autoGate.current = false
+    if (toValid) setGate(true)  // eslint-disable-line react-hooks/set-state-in-effect
+  }, [built, order, toValid])
 
   const download = () => { if (built) built.doc.save(built.filename) }
   const print = () => {
@@ -98,7 +106,7 @@ export default function CemeteryInvoiceModal({ orderId, onClose, onAdjustPricing
       <div className="ci-modal" role="dialog" aria-modal="true" aria-label={`Invoice ${num}`} onClick={e => e.stopPropagation()}>
         <div className="ci-head">
           <div className="ci-head-main">
-            <div className="ci-eyebrow">Invoice</div>
+            <div className="ci-eyebrow">Invoice · PO number</div>
             <div className="ci-title"><span className="sb-mono">{num}</span>{order ? <span className="ci-cem">{order.cemetery_name}</span> : null}</div>
             {built && (
               <div className="ci-money">

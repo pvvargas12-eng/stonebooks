@@ -15,7 +15,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { getCurrentStaffName } from '../lib/stonebooksData'
 import {
   listOpenPRLines, listAckEmails, listPrAcks, readAckFromEmail, readAckFromUpload, rereadAck,
-  matchAck, ackCoverage, confirmPrAck, dismissPrAck, reopenPrAck, ackWindowStart, sameFamily,
+  matchAck, ackCoverage, confirmPrAck, verifyAckWithoutPr, dismissPrAck, reopenPrAck, ackWindowStart, sameFamily,
 } from '../lib/prAcks'
 import PRAckEmailModal from './PRAckEmailModal'
 
@@ -165,6 +165,18 @@ export default function PRAckInbox({ onChanged = null, onCoverage = null, preloa
     if (preload) { setState(s => ({ ...s, acks: s.acks.map(x => x.id === a.id ? { ...x, status: 'dismissed' } : x) })); return }
     refresh()
   }
+  const verifyNoPr = async (a) => {
+    if (busy) return
+    if (!window.confirm('Mark this acknowledgement verified? Use this when you have read the page and it is what you ordered, and there is no PR in Stonebooks for it.')) return
+    setBusy(a.id); setErr(null); setNote(null)
+    const by = await getCurrentStaffName().catch(() => null)
+    const r = await verifyAckWithoutPr(a.id, { by })
+    setBusy(null)
+    if (!r.ok) { setErr(`Could not save: ${r.error}`); return }
+    setNote(`${a.supplier || 'Acknowledgement'} ${a.ack_number || ''} verified.`)
+    if (preload) { setState(s => ({ ...s, acks: s.acks.map(x => x.id === a.id ? { ...x, status: 'confirmed', bulk_order_id: null, confirmed_by: by, confirmed_at: new Date().toISOString() } : x) })); return }
+    await refresh(); onChanged?.()
+  }
   const reopen = async (a) => {
     if (busy) return
     setBusy(a.id); setErr(null)
@@ -200,7 +212,7 @@ export default function PRAckInbox({ onChanged = null, onCoverage = null, preloa
         ...m.extra.map(x => `On your acknowledgement but not on our PR: ${qtyOf(x)} x ${ackWords(x)}`),
       ],
     })),
-    ...done.filter(a => a.status === 'confirmed').map(a => ({ ack: a, prNumber: prLabel(a.bulk_order_id), diffLines: a.differences ? String(a.differences).split(' | ').filter(Boolean) : [] })),
+    ...done.filter(a => a.status === 'confirmed' && a.bulk_order_id).map(a => ({ ack: a, prNumber: prLabel(a.bulk_order_id), diffLines: a.differences ? String(a.differences).split(' | ').filter(Boolean) : [] })),
   ]
   const mailOpenCount = mailItems.filter(it => !it.ack.replied_at).length
   const mailStart = mailItems.some(it => !it.ack.replied_at && it.ack.status === 'confirmed' && !it.diffLines.length) ? 'confirm' : 'changes'
@@ -238,7 +250,7 @@ export default function PRAckInbox({ onChanged = null, onCoverage = null, preloa
       {open && (
         <>
           <div className="pai-sub">
-            Emails from your suppliers with a subject starting &ldquo;Acks&rdquo; are picked up here ({state.emails} in range, back to the oldest open PR). Each PDF is read and lined up with the PR line for that family. Nothing is confirmed until you press Confirm.
+            Emails from your suppliers with a subject starting &ldquo;Acks&rdquo;, or saying acknowledgement or order confirmation, are picked up here ({state.emails} in range, back to the oldest open PR). Each PDF is read and lined up with the PR line for that family. A stock order with no PR shows what the page says so you can verify it. Nothing is confirmed until you press Confirm.
             {state.sinceNote ? ` ${state.sinceNote}` : ''}
           </div>
           {err && <div className="pai-err">{err}</div>}
@@ -254,7 +266,7 @@ export default function PRAckInbox({ onChanged = null, onCoverage = null, preloa
           {matched.map(({ a, m }) => (
             <div key={a.id} className={`pai-card${a.read_error ? ' bad' : m.pr ? (m.clean ? ' ok' : ' warn') : ' none'}`}>
               <div className="pai-card-head">
-                <span className="pai-fam">{a.family_name || 'No family name read'}</span>
+                <span className="pai-fam">{a.family_name || (a.read?.lines?.length ? 'Stock order, no family name' : 'No family name read')}</span>
                 <span className="pai-meta">
                   {a.ack_number ? `Ack ${a.ack_number}` : 'No ack number'}
                   {a.ack_date ? ` · ${shortDay(a.ack_date)}` : ''}
@@ -286,7 +298,19 @@ export default function PRAckInbox({ onChanged = null, onCoverage = null, preloa
                 </>
               ) : (
                 <div className="pai-nomatch">
-                  No open PR line carries the family &ldquo;{a.family_name || '?'}&rdquo;.
+                  {(a.read?.lines || []).length > 0 && (
+                    <div className="pai-grid" style={{ gridTemplateColumns: 'minmax(0,1fr) max-content', marginBottom: 8 }}>
+                      <div className="pai-gh">The ack says</div><div className="pai-gh">Price</div>
+                      {a.read.lines.map((x, i) => (
+                        <div key={i} style={{ display: 'contents' }}>
+                          <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{Math.max(1, Number(x.qty) || 1)} × {x.description || ackWords(x)}</div>
+                          <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{x.price || ''}</div>
+                        </div>
+                      ))}
+                      {a.read.total && <><div style={{ fontWeight: 700 }}>Total on the page</div><div style={{ textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{a.read.total}</div></>}
+                    </div>
+                  )}
+                  {a.family_name ? <>No open PR line carries the family &ldquo;{a.family_name}&rdquo;.</> : 'No family name on this page and no PR in Stonebooks to line it up with.'}
                   {openFamilies.length > 0 && (
                     <select className="pai-select" value={pick[a.id] || ''} onChange={e => setPick(p => ({ ...p, [a.id]: e.target.value }))}>
                       <option value="">Pick the PR line it belongs to…</option>
@@ -300,6 +324,7 @@ export default function PRAckInbox({ onChanged = null, onCoverage = null, preloa
                 {pick[a.id] && <button type="button" className="pai-btn" onClick={() => setPick(p => { const n = { ...p }; delete n[a.id]; return n })}>Undo the pick</button>}
                 {a.file_url && <button type="button" className="pai-btn" disabled={!!busy || !!reading} onClick={() => reread(a)}>Read again</button>}
                 <button type="button" className="pai-btn" disabled={!!busy} onClick={() => dismiss(a)}>Not for a PR here</button>
+                {!m.pr && !a.read_error && <button type="button" className="pai-btn" disabled={!!busy} onClick={() => verifyNoPr(a)}>Verified, no PR</button>}
                 <button type="button" className="pai-btn go" disabled={!!busy || !m.pr} onClick={() => confirm(a, m)}>{busy === a.id ? 'Saving…' : m.pr ? (m.clean ? 'Confirm' : 'Confirm with differences') : 'Pick a PR line first'}</button>
               </div>
             </div>
@@ -321,8 +346,8 @@ export default function PRAckInbox({ onChanged = null, onCoverage = null, preloa
               <button type="button" className="pai-more" onClick={() => setShowDone(v => !v)}>{showDone ? 'Hide' : 'Show'} {done.length} already handled</button>
               {showDone && done.slice(0, 80).map(a => (
                 <div key={a.id} className="pai-drow">
-                  <span className={`pai-tag ${a.status === 'confirmed' ? 'ok' : 'off'}`}>{a.status === 'confirmed' ? 'CONFIRMED' : 'NOT FOR A PR'}</span>
-                  <span className="pai-dfam">{a.family_name || a.file_name || 'Acknowledgement'}<small>{[a.ack_number ? `Ack ${a.ack_number}` : null, a.status === 'confirmed' ? prLabel(a.bulk_order_id) : null, a.confirmed_by, shortDay(a.confirmed_at), a.differences ? `differences: ${a.differences}` : null, a.replied_at ? `${repliedWords(a).toLowerCase()} to ${a.replied_to || 'the vendor'}` : (a.status === 'confirmed' ? 'vendor not emailed yet' : null)].filter(Boolean).join(' · ')}</small></span>
+                  <span className={`pai-tag ${a.status === 'confirmed' ? 'ok' : 'off'}`}>{a.status === 'confirmed' ? (a.bulk_order_id ? 'CONFIRMED' : 'VERIFIED, NO PR') : 'NOT FOR A PR'}</span>
+                  <span className="pai-dfam">{a.family_name || a.file_name || 'Acknowledgement'}<small>{[a.ack_number ? `Ack ${a.ack_number}` : null, a.status === 'confirmed' && a.bulk_order_id ? prLabel(a.bulk_order_id) : null, a.supplier && !a.bulk_order_id ? a.supplier : null, a.confirmed_by, shortDay(a.confirmed_at), a.differences ? `differences: ${a.differences}` : null, a.replied_at ? `${repliedWords(a).toLowerCase()} to ${a.replied_to || 'the vendor'}` : (a.status === 'confirmed' ? 'vendor not emailed yet' : null)].filter(Boolean).join(' · ')}</small></span>
                   {a.file_url && <a className="pai-pdf" href={a.file_url} target="_blank" rel="noreferrer">PDF</a>}
                   <button type="button" className="pai-btn" disabled={!!busy} onClick={() => reopen(a)}>Reopen</button>
                 </div>

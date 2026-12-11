@@ -44,14 +44,23 @@ export async function listOpenPRLines() {
 }
 
 // ── the supplier's ack emails in the synced inbox ───────────────────────────
-// Senders = the email domains of the suppliers on file. Subject starts "ack".
+// Senders = the suppliers on file: their email domain, or the exact address
+// when the supplier writes from a shared mail service (Glenrock is on aol.com,
+// and so is half the world). Subject starts "ack", or says acknowledgement /
+// order confirmation (ACK-GLENROCK 2026-12-11: "Glenrock International Inc.
+// Attached Order Confirmation").
+const SHARED_MAIL = new Set(['aol.com', 'gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com', 'msn.com', 'comcast.net', 'verizon.net', 'optonline.net', 'live.com', 'me.com'])
+export const ackSenderMatch = (fromEmail, senders) => {
+  const from = String(fromEmail || '').trim().toLowerCase()
+  return (senders || []).find(s => (SHARED_MAIL.has(s.domain) ? from === s.email : from.endsWith(`@${s.domain}`))) || null
+}
 export async function listAckEmails({ since = null } = {}) {
   const { data: sups } = await supabase.from('suppliers').select('name, email').not('email', 'is', null)
-  const senders = (sups || []).map(s => ({ name: s.name, domain: String(s.email || '').split('@')[1]?.trim().toLowerCase() })).filter(s => s.domain)
+  const senders = (sups || []).map(s => { const email = String(s.email || '').trim().toLowerCase(); return { name: s.name, email, domain: email.split('@')[1] || '' } }).filter(s => s.domain)
   if (!senders.length) return { ok: true, files: [], emails: 0, note: 'No supplier has an email on file (Inventory › Suppliers).' }
   let q = supabase.from('messages')
     .select('id, from_email, subject, received_at, attachments')
-    .eq('direction', 'inbound').ilike('subject', 'ack%').is('hidden_at', null)
+    .eq('direction', 'inbound').or('subject.ilike.ack%,subject.ilike.%acknowledg%,subject.ilike."%order confirmation%"').is('hidden_at', null)
     .order('received_at', { ascending: false }).limit(80)
   if (since) q = q.gte('received_at', new Date(since).toISOString())
   const { data, error } = await q
@@ -59,7 +68,7 @@ export async function listAckEmails({ since = null } = {}) {
   const files = []
   let emails = 0
   for (const m of (data || [])) {
-    const sup = senders.find(s => String(m.from_email || '').toLowerCase().endsWith(`@${s.domain}`))
+    const sup = ackSenderMatch(m.from_email, senders)
     if (!sup) continue   // an "ack..." subject from somebody who is not a supplier
     emails++
     ;(m.attachments || []).forEach((a, idx) => {
@@ -296,6 +305,17 @@ export async function confirmPrAck(ack, { bulkOrderId, itemIds, differences = nu
     }
   } catch { /* the ack itself is saved; the PR stamp can be set from the Ack window */ }
   return { ok: true, prDone }
+}
+
+// A stock order the vendor confirmed that has no PR in Stonebooks (Glenrock's
+// bronze backers): a person read the page and says it is right. Confirmed with
+// no PR and no lines; nothing else is written.
+export async function verifyAckWithoutPr(ackId, { by = null } = {}) {
+  const { error } = await supabase.from('pr_acks').update({
+    status: 'confirmed', bulk_order_id: null, item_ids: [], differences: null,
+    note: 'Verified by eye. No PR in Stonebooks for this order.', confirmed_by: by, confirmed_at: new Date().toISOString(),
+  }).eq('id', ackId)
+  return error ? { ok: false, error: error.message } : { ok: true }
 }
 
 export async function dismissPrAck(ackId, { note = null, by = null } = {}) {

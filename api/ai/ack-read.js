@@ -28,6 +28,7 @@ Rules:
 - lines: one entry per stone on the page (a die, a base, a marker, a slant and so on). size is the dimensions as printed, in the order printed (for example "2-6 x 0-8 x 3-0"). item_type is the kind of piece in one or two words as printed (Die, Base, Marker, Slant, Hickey, Bevel). color is the granite name as printed. finish is the polish, top, sides and back wording as printed. description is the whole line as printed, for a person to compare by eye. price is the line price as printed, or an empty string.
 - total is the order total as printed, or an empty string.
 - notes: anything on the page a buyer should notice (a changed size, a ship date, a back-order remark, a request for information). One or two short sentences, or an empty string.
+- Some suppliers call the page a Sales Order Confirmation (Glenrock International) and some orders are stock with no family: then family_name is an empty string, ack_number is the Sales Order Number, and each item row is one line with its quantity, its whole description and its SubTotal as price. Delivery or freight charges are not lines; mention them in notes.
 - readable is false only when the page cannot be read at all.`
 
 const SCHEMA = {

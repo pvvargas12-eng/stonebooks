@@ -10,7 +10,7 @@
 // =============================================================================
 import { useState, useEffect } from 'react'
 import {
-  getOrderById, listCompletionPhotos, buildCompletionEmailDraft, completionEmailHtml, getDropOffDefaultForOrder,
+  getOrderById, listCompletionPhotos, buildCompletionEmailDraft, completionEmailHtml, getDropOffDefaultForOrder, syncCompletionPhotoLine,
   sendShopEmail, addTaskReply, logOrderActivity, updateShopTask, getCurrentStaffName,
   closeOrder, setShopTaskStatus, rowBalanceDue, rowGrandTotal, rowTotalPaid, fmtUSD,
 } from '../lib/stonebooksData'
@@ -37,7 +37,7 @@ export default function CompletionEmailModal({ task, onClose, onChanged }) {
   const [lang, setLang] = useState('en')
   const rewrite = (nextLang, nextDrop) => {
     if (!order) return
-    const d = buildCompletionEmailDraft(order, order.customer, { dropOff: nextDrop, lang: nextLang })
+    const d = buildCompletionEmailDraft(order, order.customer, { dropOff: nextDrop, lang: nextLang, photoCount: picked.size })
     setSubject(d.subject); setBody(d.body)
   }
   const [gate, setGate] = useState(false)
@@ -60,7 +60,7 @@ export default function CompletionEmailModal({ task, onClose, onChanged }) {
       setPicked(new Set((ph || []).map(p => p.path)))
       setDropOff(!!dflt)
       if (o) {
-        const draft = buildCompletionEmailDraft(o, o.customer, { dropOff: !!dflt })
+        const draft = buildCompletionEmailDraft(o, o.customer, { dropOff: !!dflt, photoCount: (ph || []).length })
         setTo(o.customer?.email || '')
         setSubject(draft.subject)
         setBody(draft.body)
@@ -69,11 +69,14 @@ export default function CompletionEmailModal({ task, onClose, onChanged }) {
     return () => { cancelled = true }
   }, [orderId])
 
-  const togglePhoto = (p) => setPicked(prev => {
-    const n = new Set(prev)
+  // The letter says a photo is attached only while one is (the sentence is
+  // taken out or put back as photos are ticked; the rest of the text stays).
+  const togglePhoto = (p) => {
+    const n = new Set(picked)
     if (n.has(p.path)) n.delete(p.path); else n.add(p.path)
-    return n
-  })
+    setPicked(n)
+    setBody(b => syncCompletionPhotoLine(b, n.size, lang))
+  }
 
   // Build attachments, then open the gate — the preview IS the send surface.
   // Photos go as URL REFS: the email API fetches them from our storage
@@ -153,7 +156,7 @@ export default function CompletionEmailModal({ task, onClose, onChanged }) {
               <input type="checkbox" checked={dropOff} onChange={e => {
                 const v = e.target.checked; setDropOff(v)
                 // Re-write the letter in the other wording (any hand edits are replaced).
-                if (order) setBody(buildCompletionEmailDraft(order, order.customer, { dropOff: v, lang }).body)
+                if (order) setBody(buildCompletionEmailDraft(order, order.customer, { dropOff: v, lang, photoCount: picked.size }).body)
               }} />
               <span>Dropped off — the cemetery installs it (bronzes, flat markers). Unticked = we set it.</span>
             </label>

@@ -73,7 +73,7 @@ export function invoiceDoorRows(order) {
 }
 
 export function cemeteryInvoiceFilename(order) {
-  return `Invoice ${order?.order_number || 'DRAFT'} - ${clean(order?.cemetery_name || 'Cemetery').replace(/[\\/:*?"<>|]/g, '')}.pdf`
+  return `Invoice PO ${order?.order_number || 'DRAFT'} - ${clean(order?.cemetery_name || 'Cemetery').replace(/[\\/:*?"<>|]/g, '')}.pdf`
 }
 
 export async function buildCemeteryInvoicePdf(order, { paidTotal = 0, invoiceDate = null } = {}) {
@@ -104,15 +104,21 @@ export async function buildCemeteryInvoicePdf(order, { paidTotal = 0, invoiceDat
   doc.setFont('helvetica', 'bold'); doc.setFontSize(10); ink(); doc.setCharSpace?.(1.2)
   doc.text('INVOICE', R, y, { align: 'right' })
   doc.setCharSpace?.(0)
-  doc.setFont('courier', 'bold'); doc.setFontSize(16)
-  doc.text(num, R, y + 7, { align: 'right' })
+  // PO-ONLY (Paul 2026-12-11): "cemeteries won't pay unless it has a PO number
+  // and it's confusing them having both." ONE number on the page, and it is
+  // labelled PO Number.
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(7); dim(); doc.setCharSpace?.(0.6)
+  doc.text('PO NUMBER', R, y + 4.6, { align: 'right' })
+  doc.setCharSpace?.(0)
+  doc.setFont('courier', 'bold'); doc.setFontSize(16); ink()
+  doc.text(num, R, y + 10.4, { align: 'right' })
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5)
   const meta = [
     ['Invoice date', longDate(invoiceDate)],
     ['Order submitted', longDate(order?.submitted_at || order?.created_at)],
     ['Terms', INVOICE_COMPANY.terms],
   ]
-  let my = y + 12.4
+  let my = y + 15.6
   for (const [k, v] of meta) {
     dim(); doc.text(`${k}  `, R - doc.getTextWidth(v) - 1, my, { align: 'right' })
     ink(); doc.setFont('helvetica', 'bold'); doc.text(v, R, my, { align: 'right' }); doc.setFont('helvetica', 'normal')
@@ -286,12 +292,12 @@ export function buildCemeteryInvoiceEmail(order, totals, { balance = null, paid 
   const text =
 `${greet}
 
-Attached is invoice ${num} from Shevchenko Monuments for the mausoleum door work at ${cem} (${doors} door${doors === 1 ? '' : 's'}).
+Attached is the invoice for PO number ${num} from Shevchenko Monuments, for the mausoleum door work at ${cem} (${doors} door${doors === 1 ? '' : 's'}).
 
 Total ${money(totals.total)}${paid ? `  ·  Paid to date ${money(paid)}` : ''}
 Balance due ${money(due)}
 
-Pay by check to Shevchenko Monuments, LLC (329 S Florida Grove Rd, Perth Amboy, NJ 08861), by Zelle to shevcoteam@gmail.com with ${num} in the memo, or by card over the phone at 732-442-1286 (3% card fee).
+Pay by check to Shevchenko Monuments, LLC (329 S Florida Grove Rd, Perth Amboy, NJ 08861), by Zelle to shevcoteam@gmail.com with PO number ${num} in the memo, or by card over the phone at 732-442-1286 (3% card fee).
 
 Thank you,
 Shevchenko Monuments
@@ -299,18 +305,18 @@ Shevchenko Monuments
   const html =
     `<div style="font-family:Arial,sans-serif;font-size:15px;color:#17202a;line-height:1.55">` +
     `<p style="margin:0 0 12px">${greet}</p>` +
-    `<p style="margin:0 0 12px">Attached is invoice <b>${num}</b> from Shevchenko Monuments for the mausoleum door work at <b>${cem}</b> (${doors} door${doors === 1 ? '' : 's'}).</p>` +
+    `<p style="margin:0 0 12px">Attached is the invoice for PO number <b>${num}</b> from Shevchenko Monuments, for the mausoleum door work at <b>${cem}</b> (${doors} door${doors === 1 ? '' : 's'}).</p>` +
     `<table style="border-collapse:collapse;font-size:15px;margin:0 0 14px">` +
     `<tr><td style="padding:3px 18px 3px 0;color:#555">Total</td><td style="padding:3px 0;text-align:right"><b>${money(totals.total)}</b></td></tr>` +
     (paid ? `<tr><td style="padding:3px 18px 3px 0;color:#555">Paid to date</td><td style="padding:3px 0;text-align:right">${money(paid)}</td></tr>` : '') +
     `<tr><td style="padding:3px 18px 3px 0;color:#555">Balance due</td><td style="padding:3px 0;text-align:right;color:#b3261e"><b>${money(due)}</b></td></tr>` +
     `</table>` +
-    `<p style="margin:0 0 12px;color:#333">Pay by <b>check</b> to Shevchenko Monuments, LLC (329 S Florida Grove Rd, Perth Amboy, NJ 08861), by <b>Zelle</b> to shevcoteam@gmail.com with <b>${num}</b> in the memo, or by <b>card</b> over the phone at 732-442-1286 (3% card fee).</p>` +
+    `<p style="margin:0 0 12px;color:#333">Pay by <b>check</b> to Shevchenko Monuments, LLC (329 S Florida Grove Rd, Perth Amboy, NJ 08861), by <b>Zelle</b> to shevcoteam@gmail.com with PO number <b>${num}</b> in the memo, or by <b>card</b> over the phone at 732-442-1286 (3% card fee).</p>` +
     `<p style="margin:0">Thank you,<br>Shevchenko Monuments<br><span style="color:#555">732-442-1286 · shevcoteam@gmail.com</span></p>` +
     `</div>`
   return {
     to: clean(order?.cemetery_contact_email || ''),
-    subject: `Invoice ${num} — ${cem} — Shevchenko Monuments`,
+    subject: `Invoice for PO ${num} — ${cem} — Shevchenko Monuments`,
     html,
     text,
   }

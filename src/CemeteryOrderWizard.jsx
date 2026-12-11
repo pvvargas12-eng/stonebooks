@@ -21,7 +21,7 @@ import {
   getDoorPrice,
   cemeteryOrderTotals,
   getCemeteryByName,
-  createCemeteryOrderDraft,
+  createCemeteryOrderDraft, getLastCemeteryOrderFor,
   updateCemeteryOrder,
   uploadCemeteryPacket,
   createJobsFromCemeteryOrder,
@@ -118,6 +118,9 @@ export default function CemeteryOrderWizard({ onClose, onSubmitted, initialOrder
   const [selDoor, setSelDoor] = useState(0)
   // step 5
   const [contactPrefilled, setContactPrefilled] = useState(false)
+  // CEM-REWORK: a new order starts as a copy of the cemetery's last one —
+  // { from: order number, tpl: the door setup every new door takes }.
+  const [prefill, setPrefill] = useState(null)
   // step 6
   const [editing, setEditing] = useState(null)          // `${doorIdx}:${key}`
   const [editVal, setEditVal] = useState('')
@@ -229,7 +232,8 @@ export default function CemeteryOrderWizard({ onClose, onSubmitted, initialOrder
     if (idx !== i) return d
     return { ...d, selectedItems: d.selectedItems.map(s => (keyOf(s) === k ? (val == null ? { key: k } : { key: k, price_override: val }) : s)) }
   }))
-  const addDoor = () => { if (co.doors.length < 50) setDoors(ds => [...ds, blankDoor()]) }
+  const freshDoor = () => (prefill?.tpl ? { ...blankDoor(), location: prefill.tpl.location, selectedItems: prefill.tpl.selectedItems.map(x => ({ ...x })) } : blankDoor())
+  const addDoor = () => { if (co.doors.length < 50) setDoors(ds => [...ds, freshDoor()]) }
   const removeDoor = (i) => { setDoors(ds => ds.filter((_, idx) => idx !== i)); setSelDoor(s => Math.max(0, s - (i <= s ? 1 : 0))) }
 
   // ── step transitions ──────────────────────────────────────────────────────
@@ -254,6 +258,24 @@ export default function CemeteryOrderWizard({ onClose, onSubmitted, initialOrder
       setBusy(false)
       if (!res.ok) { setError(res.error); return }
       setCo(c => ({ ...c, id: res.order.id, cemetery_name: sel.name, cemetery_pricing_snapshot: sel.snapshot || null }))
+      // "The information is the same every time" (Paul 2026-12-11): contact,
+      // tax / card-fee toggles and the usual door items come from the last
+      // order for this cemetery. Names, notes and price overrides do not.
+      const last = await getLastCemeteryOrderFor(sel.name, res.order.id).catch(() => null)
+      if (last) {
+        const d0 = (last.doors || []).find(d => (d.selectedItems || []).length) || null
+        const tpl = d0 ? { location: d0.location || null, selectedItems: (d0.selectedItems || []).map(x => ({ key: keyOf(x) })).filter(x => x.key) } : null
+        setPrefill({ from: last.order_number || 'the last order', tpl })
+        setCo(c => ({
+          ...c,
+          cemetery_contact_name: c.cemetery_contact_name || last.cemetery_contact_name || '',
+          cemetery_contact_email: c.cemetery_contact_email || last.cemetery_contact_email || '',
+          cemetery_contact_phone: c.cemetery_contact_phone || last.cemetery_contact_phone || '',
+          tax_applied: !!last.tax_applied, cc_fee_applied: !!last.cc_fee_applied,
+          // An added cemetery keeps the price list its last order was written on.
+          ...(sel.snapshot && last.cemetery_pricing_snapshot ? { cemetery_pricing_snapshot: last.cemetery_pricing_snapshot } : {}),
+        }))
+      }
     } else {
       setCo(c => ({ ...c, cemetery_name: sel.name, cemetery_pricing_snapshot: sel.snapshot || null }))
       setBusy(false)
@@ -262,7 +284,7 @@ export default function CemeteryOrderWizard({ onClose, onSubmitted, initialOrder
   }
   const proceedFromCount = () => {
     const n = Math.max(1, Math.min(50, Number(doorCount) || 1))
-    setDoors(ds => { const out = ds.slice(0, n); while (out.length < n) out.push(blankDoor()); return out })
+    setDoors(ds => { const out = ds.slice(0, n); while (out.length < n) out.push(freshDoor()); return out })
     setSelDoor(0)
     setStep(2)
   }
@@ -469,6 +491,11 @@ export default function CemeteryOrderWizard({ onClose, onSubmitted, initialOrder
             <input className="co-mega mono" type="number" min="1" max="50" value={doorCount}
               onChange={e => setDoorCount(e.target.value)} />
             <p className="co-lede">Each door becomes its own job in production — pickup, blasting, dropoff.</p>
+            {prefill && (
+              <p className="co-lede" style={{ color: '#2d7a4f', overflowWrap: 'anywhere' }}>
+                Filled in from {prefill.from}: the contact, the tax and card fee choices{prefill.tpl ? ' and the usual items on each door' : ''}. Change anything as you go.
+              </p>
+            )}
           </div>
         )}
 
@@ -743,7 +770,7 @@ export default function CemeteryOrderWizard({ onClose, onSubmitted, initialOrder
             <div className="co-ppo-addr">{COMPANY.addr}<br />{COMPANY.phone} · {COMPANY.email}</div>
           </div>
           <div className="co-ppo-poblock">
-            <div className="co-ppo-potitle">Invoice</div>
+            <div className="co-ppo-potitle">Invoice · PO Number</div>
             <div className="co-ppo-ponum mono">CO-{new Date().getFullYear()}-NNN</div>
             <div className="co-ppo-podate">Issued: {new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}</div>
           </div>

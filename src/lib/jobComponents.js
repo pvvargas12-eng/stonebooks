@@ -115,6 +115,23 @@ export const doorLinesFrom = (comps) => {
   }
   return out.sort((a, b) => String(b.co?.submitted_at || '').localeCompare(String(a.co?.submitted_at || '')))
 }
+// CEM-REWORK: the three words the office and the phone use for a door. "Cut" =
+// the stencil is cut (the door sits at Stick Stencil or later); the full step
+// name still shows beside it.
+export const DOOR_CUT_PHASE = 'stick_stencil'
+export const DOOR_UNCUT_PHASE = 'cut_stencil'
+export const DOOR_REOPEN_PHASE = 'drop_off_doors'
+export const doorStateOf = (phase) => {
+  if (phase === DOOR_DONE_PHASE) return 'done'
+  const p = trackPhases('door')
+  return p.indexOf(phase) >= p.indexOf(DOOR_CUT_PHASE) ? 'cut' : 'todo'
+}
+// A door's name and searchable words, from the order's doors[] entry.
+export const doorTitle = (door, i) => {
+  const first = String(door?.inscriptionText || '').split(/\r?\n/)[0].replace(/\s+/g, ' ').trim()
+  return first || `Door ${(Number(i) || 0) + 1}`
+}
+export const doorSearchText = (door) => `${door?.inscriptionText || ''} ${door?.notes || ''} ${door?.location || ''}`.replace(/\s+/g, ' ').toLowerCase()
 export const phaseIndex = (track, code) => trackPhases(track).indexOf(code)
 export const isValidPhase = (track, code) => phaseIndex(track, code) >= 0
 export const nextPhase = (track, code) => { const p = trackPhases(track); const i = p.indexOf(code); return i >= 0 && i < p.length - 1 ? p[i + 1] : null }
